@@ -144,7 +144,7 @@ async def test_all_time_precise_counters_and_filters(api):
     assert value["total_upload"] == str(BIG + 10) and value["total_bytes"] == str(BIG + 16)
     assert value["buckets"] == [] and value["start"] is None and value["end"] is None
     assert value["direction_available"] and not value["billing_authoritative"]
-    assert value["granularity"] == "observation_utc_hour" and value["source"] == "node_agent_xray_usage_hours"
+    assert value["granularity"] == "observation_utc_hour" and value["source"] == "node_subscription_usage_hours"
     localized = await ranking(api, start="2026-01-01T15:00:00-05:00")
     assert localized["total_bytes"] == "30" and localized["start"] == "2026-01-01T20:00:00Z"
 

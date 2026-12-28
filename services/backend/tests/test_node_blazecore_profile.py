@@ -159,7 +159,8 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
                 endpoints=await confirmed_blazecore_endpoints(db,subject)
                 assert {inbound.protocol for inbound,_ in endpoints}=={"vless","vmess","trojan"}
                 assert all(inbound.address==HOST and inbound.tls_config.tls=="tls" for inbound,_ in endpoints)
-                assert not (await read_blazecore_traffic_accounting(db)).enabled
+                assert (await read_blazecore_traffic_accounting(db)).enabled
+                await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=False))
                 assert (await db.get(Subscription,subject)).used_traffic==0
                 rotated = dict(settings, vless={"id": str(uuid4())})
                 await db.execute(update(Subscription).where(Subscription.uuid==subject).values(proxy_settings=rotated))

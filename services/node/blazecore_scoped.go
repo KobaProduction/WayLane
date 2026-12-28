@@ -13,6 +13,7 @@ import (
 	"strings"
 )
 
+const blazeUsageCapability = "blazecore.inbound-usage.v1"
 const blazeTaggedCapability = "blazecore.inbound-access.v1"
 
 var blazeScopeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -235,6 +236,7 @@ func (d *blazeCoreDriver) reportScopes(ctx context.Context, state blazeState, m 
 	}
 	scopes := map[string]any{}
 	current := map[string]blazeSyncReceipt{}
+	bindings := 0
 	for _, tag := range names {
 		snapshot, err := m.scopeSnapshot(ctx, tag, runtime)
 		if err != nil {
@@ -244,10 +246,34 @@ func (d *blazeCoreDriver) reportScopes(ctx context.Context, state blazeState, m 
 		if r := d.scopedReceipts[tag]; r.ID != "" && r.Epoch == runtime.Epoch && r.Generation == snapshot.Generation && r.Revision == snapshot.Revision {
 			entry["applied_sync_id"] = r.ID
 			current[tag] = r
+			bindings += len(snapshot.Subjects)
+			if bindings <= 4096 {
+				entry["usage"] = scopeCounters(snapshot.Subjects)
+			}
 		}
 		scopes[tag] = entry
 	}
 	d.scopedReceipts = current
 	payload["scopes"] = scopes
 	return nil
+}
+
+// Keep byte counters exact across Protobuf Struct's double-only number type.
+func scopeCounters(subjects []blazeSubjectSnapshot) []any {
+	rows := make([]any, 0, len(subjects))
+	for _, s := range subjects {
+		if s.ExpiresAt != nil {
+			rows = append(rows, []any{s.Subject, s.Upload, s.Download, strconv.FormatUint(*s.ExpiresAt, 10)})
+		}
+	}
+	return rows
+}
+
+func omitScopeUsage(payload map[string]any) {
+	scopes, _ := payload["scopes"].(map[string]any)
+	for _, scope := range scopes {
+		if entry, ok := scope.(map[string]any); ok {
+			delete(entry, "usage")
+		}
+	}
 }

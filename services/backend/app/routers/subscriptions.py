@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Select, case, select
+from sqlalchemy import Select, case, func, select
 from sqlalchemy.orm import selectinload, with_expression
 
 from app.db import AsyncSession, get_db
@@ -18,7 +18,7 @@ from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.admin import directory_username
 from app.db.crud.subscription import subscription_hwid_count_subquery
 from app.db.crud.wireguard import ensure_wireguard_subnet_pools
-from app.db.models import Admin, Subscription, SubscriptionStatus
+from app.db.models import Admin, Subscription, SubscriptionStatus, SubscriptionUpdate
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.admin import AdminDetails, AdminSimple
 from app.models.group import GroupSimple, GroupsSimpleResponse
@@ -114,6 +114,7 @@ class SubscriptionSummary(BaseModel):
     used_traffic: int
     automatic_reset: bool
     last_traffic_at: datetime | None
+    last_refresh_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     edit_version: str | None = None
     edit_group_options: list[GroupSimple] | None = None
 
@@ -263,6 +264,7 @@ async def _summary_device_policy(subscription: Subscription) -> dict:
     tracking = inherited_tracking and explicit != 0
     limit = explicit if explicit is not None else inherited_limit
     return {
+        "last_refresh_at": subscription.last_refresh_at,
         "device_limit": explicit,
         "effective_device_limit": limit if tracking else 0,
         "inherited_device_limit": inherited_limit if inherited_tracking else None,
@@ -280,7 +282,10 @@ def _scoped_statement(admin: AdminDetails, *, resource: str = "subscriptions", a
 
 
 def _catalog_statement(admin: AdminDetails):
-    statement = _scoped_statement(admin)
+    latest = select(func.max(SubscriptionUpdate.created_at)).where(
+        SubscriptionUpdate.subscription_uuid == Subscription.uuid,
+    ).correlate(Subscription).scalar_subquery()
+    statement = _scoped_statement(admin).options(with_expression(Subscription.last_refresh_at, latest))
     try:
         enforce_permission(admin, "hwids", "read")
     except PermissionDenied:

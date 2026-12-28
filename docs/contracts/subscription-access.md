@@ -73,6 +73,8 @@ cached state, determines entitlement and available actions. Do not show
 actionable stale details while a different subscription is loading or when
 its read fails. Closing an auxiliary dialog returns to the same subscription.
 
+The list and details show the last accounted traffic and the last recorded feed refresh separately. The owner can open a seven-day per-node report for the current subscription.
+
 The list and details show a single subscription status, expiry, usage and
 device limits. A standalone subscription with no payment check displays its
 technical state. The default stored `payment_required` value alone does not

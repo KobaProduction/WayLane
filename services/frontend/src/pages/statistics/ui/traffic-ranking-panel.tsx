@@ -10,10 +10,10 @@ import { useHiddenGroups } from '../model/use-traffic-ranking'
 import { RankingControls } from './traffic-ranking-controls'
 import { RankingResults } from './traffic-ranking-results'
 
-export function TrafficRankingPanel() {
+export function TrafficRankingPanel({ subscription }: { subscription: string }) {
   const { t } = useTranslation()
   const [now, setNow] = useState(Date.now)
-  const [filters, setFilters] = useState(() => initialRankingFilters(now))
+  const [filters, setFilters] = useState(() => initialRankingFilters(now, subscription))
   const [hidden, setHidden] = useHiddenGroups()
   const directory = useQuery({ queryKey: nodeTelemetryQueryKey, queryFn: ({ signal }) => readNodeTelemetry(signal) })
   const focus = (group: TrafficGroupBy, id: string) => setFilters(previous => ({ ...previous, [group === 'subscription' ? 'subscriptionId' : 'nodeId']: id }))

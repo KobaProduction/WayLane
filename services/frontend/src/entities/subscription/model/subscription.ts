@@ -16,6 +16,7 @@ export interface Subscription {
   expire_at: string | null
   used_traffic?: number | null
   last_traffic_at?: string | null
+  last_refresh_at?: string | null
   traffic_limit: number | null
   effective_device_limit: number | null
   inherited_device_limit?: number | null

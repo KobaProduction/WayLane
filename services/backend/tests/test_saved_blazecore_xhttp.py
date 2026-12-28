@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -91,11 +90,6 @@ def test_checked_apply_rejects_nonportable_managed_xhttp_tags(legacy_name):
 def test_checked_apply_accepts_portable_dev_xhttp_tag(monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
-    async def billing_disabled(_db, *, lock):
-        assert lock
-        return SimpleNamespace(enabled=False)
-
-    monkeypatch.setattr("app.blazecore_apply.adapters.read_blazecore_traffic_accounting", billing_disabled)
     entry = managed_xhttp_entry("xhttp-packet-up-1", "127.0.0.1", 29351, "/uploadFile1")
     entry["protocol"].update(noSSEHeader=True, uplinkHTTPMethod="GET", sessionIDKey="X-Upload-Token",
                              sessionIDPlacement="header", seqKey="chunk_id", seqPlacement="query")

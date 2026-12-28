@@ -215,7 +215,8 @@ func TestNodeRejectsMalformedAgentUnixRuntime(t *testing.T) {
 
 func TestNoReleaseCapabilityWhenStableAgentLacksVersionedEndpoint(t *testing.T) {
 	original := agentSocketPath
-	agentSocketPath = filepath.Join(t.TempDir(), "old-agent.sock")
+	t.Chdir(t.TempDir()) // Keep the Unix socket path below the platform limit.
+	agentSocketPath = "old-agent.sock"
 	t.Cleanup(func() { agentSocketPath = original })
 	listener, err := net.Listen("unix", agentSocketPath)
 	if err != nil {
@@ -247,7 +248,8 @@ func TestNoReleaseCapabilityWhenStableAgentLacksVersionedEndpoint(t *testing.T) 
 
 func TestNodeForwardsOnlyPerNodeRegistryCredentialsOnPrivateUnix(t *testing.T) {
 	original := agentSocketPath
-	agentSocketPath = filepath.Join(t.TempDir(), "agent.sock")
+	t.Chdir(t.TempDir()) // Keep the Unix socket path below the platform limit.
+	agentSocketPath = "agent.sock"
 	t.Cleanup(func() { agentSocketPath = original })
 	listener, err := net.Listen("unix", agentSocketPath)
 	if err != nil {

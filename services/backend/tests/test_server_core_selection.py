@@ -213,10 +213,6 @@ async def verify_memberships(db, node, record):
         assert [c["email"] for c in inbound["settings"]["clients"]] == [str(sub.uuid)]
         assert [g["subscription_uuid"] for g in grants[inbound["tag"]]] == [str(sub.uuid)]
     assert await scoped_grants(db, profile, {"forged"}, now) == {"forged": []}
-    from unittest.mock import AsyncMock, patch
-    billing = AsyncMock(return_value=SimpleNamespace(enabled=True))
-    with patch("app.core_configs_catalog.adapters.scoped_grants.read_blazecore_traffic_accounting", billing):
-        assert await scoped_grants(db, profile, {"red", "blue"}, now) == {"red": [], "blue": []}
     group.is_disabled = True
     await db.commit()
     renewed = await scoped_grants(db, profile, {"red", "blue"}, now)

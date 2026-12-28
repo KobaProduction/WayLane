@@ -1,6 +1,8 @@
 import { SUBSCRIPTION_QUERY_KEY, type Subscription, readSubscription, SubscriptionStatusBadge } from '@/entities/subscription'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
+import { isOwner, useAdmin } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
@@ -106,6 +108,30 @@ function SubscriptionLimits({ item, state }: { item: Subscription; state?: EditS
   </div>
 }
 
+export function SubscriptionActivity({ item }: { item: Subscription }) {
+  const { t, i18n } = useTranslation()
+  const dates = [[t('subscriptionOperator.trafficAt'), item.last_traffic_at], [t('subscriptionOperator.refreshAt'), item.last_refresh_at]]
+  return <dl className="space-y-1 text-xs tabular-nums">
+    {dates.map(([label, value]) => <div key={label} className="flex flex-wrap gap-x-1">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>{value ? <time dateTime={value}>{new Date(value).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}</time> : '—'}</dd>
+    </div>)}
+  </dl>
+}
+
+function UsageDetails({ item }: { item: Subscription }) {
+  const { admin } = useAdmin()
+  const { t } = useTranslation()
+  return <div className="flex flex-wrap items-center justify-between gap-2">
+    <SubscriptionActivity item={item} />
+    {isOwner(admin) && <Button asChild size="sm" variant="outline">
+      <Link to={'/statistics/subscription-traffic?subscription_uuid=' + encodeURIComponent(item.uuid)} target="_blank" rel="noopener noreferrer">
+        {t('subscriptionOperator.serverTraffic')}
+      </Link>
+    </Button>}
+  </div>
+}
+
 function SubscriptionOverview({ item, busy, copyLink, actions, state }: SettingsProps & { state?: EditState }) {
   const { t } = useTranslation()
   return <TabsContent value="general" forceMount className="mt-4 data-[state=inactive]:hidden">
@@ -115,6 +141,7 @@ function SubscriptionOverview({ item, busy, copyLink, actions, state }: Settings
           onChange={event => { const note = event.currentTarget.value; state.setDraft(old => ({ ...old, note })) }} />
       </label> : item.note && <p dir="auto" className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{item.note}</p>}
       <SubscriptionLimits item={item} state={state} />
+      <UsageDetails item={item} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         {state ? <label className="min-w-0 flex-1 basis-52 space-y-1 text-sm">{t('subscriptionExpiry')}
           <Input type="datetime-local" value={state.draft.expiresAt} onChange={event => state.setDraft(old => ({ ...old, expiresAt: event.target.value }))} />

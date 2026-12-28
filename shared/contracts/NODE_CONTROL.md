@@ -120,7 +120,7 @@ allowed to tear down the control channel. The admin read endpoint
 strings to preserve 64-bit accuracy in JavaScript.
 
 **Quota accounting (explicit application setting):** WayLane Settings → Traffic
-accounting defaults off, persists per Panel in the database, and applies without
+accounting defaults on for initialized settings, persists per Panel in the database, and applies without
 restarting Backend or Node. It is not a deployment variable.
 After accepted live tests of UUID client attribution and authenticated WSS,
 each (Node, Subscription) cursor receives a first baseline without back
@@ -562,8 +562,8 @@ separate protocol/transport integrations.
   the Core enforces leases. The cache key uses the canonical subscription
   UUID and credential digest rather than a legacy numeric identity.
 - Separate `GET/PUT /api/settings/blazecore-traffic-accounting` uses
-  settings.read/update; its default is disabled and it is not Xray's
-  switch. When explicitly enabled for accepted public profiles, only
+  settings.read/update and defaults on for initialized settings. Each
+  switch respects an explicitly saved false. With accounting enabled, only
   currently entitled, issued, confirmed-lease subjects are accounted.
   First observations establish a baseline per epoch, repeated cumulative
   samples do not double-charge, and positive deltas are applied atomically
@@ -572,8 +572,13 @@ separate protocol/transport integrations.
   No back-billing or tariff/entitlement mutation; quota transitions use
   the existing reconciliation path. The native subject totals combine
   managed protocol flows, not a per-listener charging ledger. Do not
-  enable until actual public traffic, reconnect and reconciliation have
-  been accepted.
+  infer usage from active sessions or from unassigned static peers.
+  With bilateral `blazecore.inbound-usage.v1`, each acknowledged scope may
+  send up to 4096 total rows across scopes under `usage`. A row is
+  [subscription UUID, cumulative upload, cumulative download, lease expiry]
+  with decimal strings. The panel verifies the current granted set, profile,
+  receipt, generation and lease before recording deltas. First observations
+  establish a baseline. No historical estimates are charged.
 - The Node detail BlazeCore tab supplies explicit deploy/stop, TLS profile,
   group opt-in, revision/status and paginated usage. Traffic Accounting
   settings expose the independent switch with an explicit confirmation.

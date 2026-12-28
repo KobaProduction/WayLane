@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog.adapters.wireguard_inventory import deployed_interfaces, peer_scopes
 from app.core_wireguard_deployment.domain import MAX_PEERS
-from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.crud.wireguard import DevicePoolExhausted, DevicePools, get_subscriptions_accessible_tags
 from app.db.crud.wireguard_leases import claim, owned_leases, peer_count
 from app.db.models import Subscription, SubscriptionHWID
@@ -42,7 +41,7 @@ class TunnelRequest:
         settings = await db.scalar(query)
         if settings is None:
             raise DeviceAdmissionDenied(DeviceRejection.identity_required)
-        if not self.scopes or (await read_blazecore_traffic_accounting(db)).enabled:
+        if not self.scopes:
             return {}
         # Acquiring the subscription and device locks may outlast the report.
         if self.inventory != await deployed_interfaces(db):

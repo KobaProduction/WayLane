@@ -8,7 +8,6 @@ from app.blazecore_grants.domain import GrantCandidate, checked_grant_projection
 from app.blazecore_native_gate.domain.validation import managed_reality_leaf
 from app.core_configs_catalog.adapters.document import modern_entries
 from app.core_configs_catalog.domain import editable_managed_xhttp
-from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.inbound_admission import admitted_subscription_pairs
 from app.db.models import ProxyInbound, Subscription
 
@@ -59,7 +58,7 @@ async def scoped_grants(db, profile, scopes, now) -> dict[str, list[dict]]:
     if not scopes or not profile or profile["ports"] or not profile["source_config_id"]:
         return denied
     tags = managed_tags(profile["encrypted_native_config"])
-    if tags != set(scopes) or (await read_blazecore_traffic_accounting(db, lock=True)).enabled:
+    if tags != set(scopes):
         return denied
     rows = (await db.execute(_eligible(tags, now))).all()
     if len(rows) > MAX_BINDINGS:

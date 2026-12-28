@@ -52,7 +52,8 @@ async def seed_settings(factory):
     async with factory() as db:
         db.add(Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}))
         await db.commit()
-        assert (await read_traffic_accounting(db)).enabled is False
+        assert (await read_traffic_accounting(db)).enabled is True
+        await configure(db, False)
 
 
 def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path):

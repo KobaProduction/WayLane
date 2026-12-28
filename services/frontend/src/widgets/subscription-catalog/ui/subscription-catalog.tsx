@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { ChevronRight, Plus, RefreshCw } from 'lucide-react'
 import {
-  pageSelectionState, safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionDeviceUsage, SubscriptionGroupPicker, SubscriptionTrafficUsage, submitProductSubscription, updateVisibleSelection, useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscriptionsModel, type SubscriptionBatchAction,
+  pageSelectionState, safeSubscriptionDetail, SubscriptionActivity, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionDeviceUsage, SubscriptionGroupPicker, SubscriptionTrafficUsage, submitProductSubscription, updateVisibleSelection, useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscriptionsModel, type SubscriptionBatchAction,
 } from '@/features/subscriptions'
 import PageHeader from '@/shared/ui/page-header'
 import { Button } from '@/shared/ui/button'
@@ -100,6 +100,7 @@ function SubscriptionCard(props: ItemProps) {
       <SubscriptionStatusBadge item={item} />
     </div>
     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      <div className="col-span-full"><dt className="sr-only">{t('subscriptionOperator.activity')}</dt><dd><SubscriptionActivity item={item} /></dd></div>
       {item.note && <div className="col-span-full min-w-0">
         <dt className="text-muted-foreground text-xs">{t('subscriptionOperator.noteColumn')}</dt>
         <dd><CatalogNote note={item.note} /></dd>
@@ -131,18 +132,20 @@ function SubscriptionTableRow(props: ItemProps) {
     </div></TableCell>
     <TableCell className="hidden text-center tabular-nums md:table-cell"><SubscriptionDeviceUsage item={item} /></TableCell>
     <TableCell className="text-center whitespace-normal"><SubscriptionTrafficUsage item={item} /></TableCell>
+    <TableCell className="hidden whitespace-normal md:table-cell"><SubscriptionActivity item={item} /></TableCell>
     <TableCell className="hidden sm:table-cell"><ChevronRight className="text-muted-foreground size-4 rtl:rotate-180" aria-hidden="true" /></TableCell>
   </TableRow>
 }
 
 function catalogColumns(showOwner: boolean) {
   return [
-    { label: 'subscriptionUuid', css: showOwner ? 'w-[26%] whitespace-normal md:w-[23%]' : 'w-[26%] whitespace-normal md:w-[30%]' },
-    { label: 'subscriptionOperator.noteColumn', css: 'w-1/5 whitespace-normal md:w-[19%]' },
-    ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden md:table-cell md:w-[14%]' }] : []),
-    { label: 'status', css: 'w-1/4 whitespace-normal md:w-[14%]' },
-    { label: 'subscriptionManageDevices', css: 'hidden whitespace-normal text-center md:table-cell md:w-[11%]' },
+    { label: 'subscriptionUuid', css: showOwner ? 'w-[26%] whitespace-normal md:w-[19%]' : 'w-[26%] whitespace-normal md:w-[25%]' },
+    { label: 'subscriptionOperator.noteColumn', css: 'w-1/5 whitespace-normal md:w-[14%]' },
+    ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden md:table-cell md:w-[10%]' }] : []),
+    { label: 'status', css: 'w-1/4 whitespace-normal md:w-[12%]' },
+    { label: 'subscriptionManageDevices', css: 'hidden whitespace-normal text-center md:table-cell md:w-[9%]' },
     { label: 'subscriptionBrowse.traffic', css: 'text-center whitespace-normal' },
+    { label: 'subscriptionOperator.activity', css: 'hidden whitespace-normal md:table-cell md:w-[18%]' },
   ]
 }
 

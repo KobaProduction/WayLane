@@ -349,6 +349,7 @@ class Subscription(Base, CreatedAtOnlyMixin):
     last_status_change: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     _reseted_usage_query: Mapped[int | None] = query_expression(repr=False)
     hwid_count: Mapped[int | None] = query_expression(repr=False)
+    last_refresh_at: Mapped[dt | None] = query_expression(repr=False)
 
     @hybrid_property
     def expire(self) -> dt | None:
@@ -909,6 +910,33 @@ node_agent_xray_usage_hours = Table(
 )
 Index("ix_node_agent_xray_usage_hours_bucket",
       node_agent_xray_usage_hours.c.bucket_start)
+
+
+node_agent_blazecore_usage_hours = Table(
+    "node_agent_blazecore_usage_hours", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("subscription_uuid", Uuid(as_uuid=True), primary_key=True),
+    Column("bucket_start", DateTime(timezone=True), primary_key=True),
+    Column("uplink", BigInteger, nullable=False),
+    Column("downlink", BigInteger, nullable=False),
+)
+
+node_agent_blazecore_scope_cursors = Table(
+    "node_agent_blazecore_scope_cursors", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("subscription_uuid", Uuid(as_uuid=True), primary_key=True),
+    Column("tag", String(64), primary_key=True),
+    Column("epoch", String(36), nullable=False),
+    Column("generation", Integer, nullable=False),
+    Column("profile_revision", Integer, nullable=False),
+    Column("credential_digest", String(64), nullable=False),
+    Column("expires", BigInteger, nullable=False),
+    Column("uplink", String(20), nullable=False),
+    Column("downlink", String(20), nullable=False),
+)
+Index("ix_blaze_usage_bucket", node_agent_blazecore_usage_hours.c.bucket_start)
 
 
 # Durable, sanitized control events replace the old Node RPC log stream.

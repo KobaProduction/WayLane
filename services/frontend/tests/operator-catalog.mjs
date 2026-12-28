@@ -15,7 +15,7 @@ const server = await openFixtureServer({
 let browser
 const uuid = 'a1100000-0000-4000-8000-000000000001'
 const record = {
-  uuid, note: 'Home router', managed: false, entitlement: 'payment_required', entitlement_revision: 0, technical_status: 'disabled',
+  uuid, last_traffic_at: '2026-12-10T10:00:00Z', last_refresh_at: '2026-12-11T12:00:00Z', note: 'Home router', managed: false, entitlement: 'payment_required', entitlement_revision: 0, technical_status: 'disabled',
   group_ids: [4, 6], expire_at: null, traffic_limit: 2147483648, used_traffic: 1073741824,
   device_tracking: false, device_limit: null, effective_device_limit: 0,
 }
@@ -99,6 +99,8 @@ try {
   await identity.focus()
   await page.keyboard.press('Enter')
   await page.getByRole('dialog').getByText(uuid, { exact: true }).waitFor()
+  const trafficLink = page.getByRole('dialog').getByRole('link', { name: title('subscriptionOperator.serverTraffic') })
+  assert.equal(new URL(await trafficLink.evaluate(link => link.href)).hash, '#/statistics/subscription-traffic?subscription_uuid=' + uuid)
   await page.keyboard.press('Escape')
   await table.waitFor()
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-subscription-link'))
@@ -123,6 +125,9 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.getByLabel(title('listView'), { exact: true }).click()
   const row = table.getByRole('row').nth(1)
+  await row.getByText('1 GiB / 2 GiB', { exact: true }).waitFor()
+  await table.getByRole('columnheader', { name: title('subscriptionOperator.activity') }).waitFor()
+  assert.deepEqual(await row.locator('time').evaluateAll(times => times.map(time => time.dateTime)), [record.last_traffic_at, record.last_refresh_at])
   await row.getByText('1 GiB / 2 GiB', { exact: true }).click()
   await detail.getByText(uuid, { exact: true }).waitFor()
   await page.keyboard.press('Escape')

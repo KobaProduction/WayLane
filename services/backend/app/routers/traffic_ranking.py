@@ -80,7 +80,7 @@ type RankingInterval = Period
 
 
 class TrafficRanking(BaseModel):
-    source: Literal["node_agent_xray_usage_hours"]
+    source: Literal["node_subscription_usage_hours"]
     granularity: Literal["observation_utc_hour"]
     direction_available: Literal[True]
     billing_authoritative: Literal[False]
@@ -111,7 +111,7 @@ def _wire_report(result: TrafficReport) -> TrafficRanking:
     plan, summary = result.plan, result.summary
     window, counts = plan.filters.window, summary.counts
     return TrafficRanking(
-        source="node_agent_xray_usage_hours", granularity="observation_utc_hour",
+        source="node_subscription_usage_hours", granularity="observation_utc_hour",
         direction_available=True, billing_authoritative=False,
         group_by=plan.group_by, period=plan.period, start=window.start if window else None,
         end=window.end if window else None, limit=plan.limit, offset=plan.offset,
@@ -130,7 +130,7 @@ async def traffic_ranking(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    """Report observed Xray bytes at UTC-hour resolution. Omitted buckets have no observations."""
+    """Report observed Xray and verified BlazeCore bytes at UTC-hour resolution. Omitted buckets have no observations."""
     now = datetime.now(UTC)
     try:
         plan = query.plan(now)

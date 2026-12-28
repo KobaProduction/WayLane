@@ -31,8 +31,11 @@ message-discard behaviour into either usage storage or the receipt ledger.
   from that archive. The current Xray path stores UTC-hour directional
   facts in `node_agent_xray_usage_hours` by Node/subscription/bucket and
   reads separate counters from `node_agent_xray_usage_cursors`. BlazeCore
-  epoch diagnostics and accounted amounts are not interchangeable with
-  these facts. #34 concerns this measured traffic history only.
+  epoch diagnostics stay separate. Confirmed directional deltas are stored
+  in `node_agent_blazecore_usage_hours` under the same UTC boundaries.
+  Ranking combines both sources without estimating missing periods.
+  Scoped cumulative baselines live in `node_agent_blazecore_scope_cursors` and
+  are invalidated when the accounting switch changes. #34 concerns measured history only.
 - **Control events:** `node_agent_events` is sanitized metadata in the
   same application DB. The existing writer keeps the newest 1,000 per
   Node; the authorized interface reads at most 500, not the whole stored

@@ -40,6 +40,7 @@ from app.db.models import (
     node_agent_blazecore_groups,
     node_agent_blazecore_profiles,
     node_agent_blazecore_usage,
+    node_agent_blazecore_usage_hours,
     node_agent_registrations,
     subscriptions_groups_association,
 )
@@ -95,6 +96,70 @@ async def test_scope_revocation_retries_until_ack_even_if_last_count_was_zero():
     session._scope_attempts["private"] = replace(sent, sent_at=sent.sent_at - 31)
     await session._send_scope(1, applied, "private", [], "2")
     assert session.outgoing.empty()
+
+
+@pytest.mark.asyncio
+async def test_scoped_accounting_accepted_lease_only(tmp_path, monkeypatch):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'scoped.db'}")
+    node, subject, epoch = str(uuid4()), uuid4(), uuid4()
+    now = datetime.now(UTC)
+    expiry = str(int(now.timestamp()) + 90)
+    grant = {"subscription_uuid": str(subject), "credential_uuid": str(uuid4()), "expires_at": expiry}
+    session = control.AgentBinarySession(node, "synthetic")
+    session._session_capabilities = {*CAPS, control.BLAZE_PROFILE_CAPABILITY, control.TAGGED_CAPABILITY, control.SCOPED_USAGE}
+    payload = access_payload(epoch)
+    payload["scopes"] = {tag: {"active": 1, "revision": "1"} for tag in ("red", "blue")}
+
+    async def projection(*args):
+        return {"red": [grant], "blue": [grant]}
+
+    monkeypatch.setattr(control, "scoped_grants", projection)
+    for tag, scope in payload["scopes"].items():
+        await session._send_scope(1, BlazeAccessReport.model_validate(payload), tag, [grant], "2")
+        scope.update(revision="2", applied_sync_id=session._scope_attempts[tag].sync_id)
+
+    async def observe(up, down):
+        for scope in payload["scopes"].values():
+            scope["usage"] = [[str(subject), str(up), str(down), expiry]]
+        report = BlazeAccessReport.model_validate(payload)
+        session._require_report_capabilities(report)
+        assert await record_blaze_report(db, node, 1, report, verify_scopes=session._verified_scopes)
+        return await db.scalar(select(Subscription.used_traffic))
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            db.add_all([Subscription(uuid=subject, entitlement="active", proxy_settings={}),
+                        Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={})])
+            await db.execute(insert(node_agent_registrations).values(
+                node_uuid=node, secret_hash="fixture", display_name="fixture", status="approved",
+                agent_version="fixture", capabilities=CAPS, created_at=now,
+            ))
+            await db.execute(insert(node_agent_blazecore_desired).values(
+                node_uuid=node, generation=1, applied_generation=1, action="deploy", runtime_status="running",
+                image=BLAZE_STABLE_IMAGE, config=blaze_pilot_config(BLAZE_STABLE_IMAGE), updated_at=now,
+            ))
+            await db.execute(insert(node_agent_blazecore_profiles).values(
+                node_uuid=node, generation=1, status="applied", revision=2, applied_revision=2,
+                epoch=str(epoch), native_generation="1", ports={}, updated_at=now,
+            ))
+            await db.commit()
+            assert await observe(100, 200) == 0
+            assert await observe(110, 230) == 80
+            assert await observe(110, 230) == 80
+            assert await observe(95, 220) == 80
+            payload["scopes"]["red"]["applied_sync_id"] = str(uuid4())
+            assert await observe(120, 240) == 100
+            row = (await db.execute(select(node_agent_blazecore_usage_hours))).one()
+            assert (row.uplink, row.downlink) == (30, 70)
+            assert await db.scalar(select(Subscription.online_at)) is not None
+            await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=False))
+            assert await observe(130, 270) == 100
+            await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
+            assert await observe(150, 280) == 100
+    finally:
+        await engine.dispose()
 
 
 def test_blaze_access_exact_wire_numbers():

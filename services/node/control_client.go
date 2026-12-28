@@ -165,7 +165,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazePeerCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazePeerCapability, blazeUsageCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -323,6 +323,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var blazeDocumentNegotiated atomic.Bool
 	var blazeOfficialNegotiated bool
 	var blazeTaggedNegotiated atomic.Bool
+	var blazeUsageNegotiated atomic.Bool
 	var peersNegotiated atomic.Bool
 	var peerParts peerAssembly
 	sendBlazeAccess := func() error {
@@ -346,6 +347,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		if !blazeTaggedNegotiated.Load() {
 			delete(payload, "scopes")
+		} else if !blazeUsageNegotiated.Load() {
+			omitScopeUsage(payload)
 		}
 		if !blazeProfileNegotiated.Load() {
 			delete(payload, "applied_sync_id")
@@ -425,6 +428,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			progressEnabled = false
 			powerEnabled = false
 			blazeTaggedNegotiated.Store(false)
+			blazeUsageNegotiated.Store(false)
 			peersNegotiated.Store(false)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
@@ -442,6 +446,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					}
 					if capability.GetStringValue() == blazePeerCapability {
 						peersNegotiated.Store(true)
+					}
+					if capability.GetStringValue() == blazeUsageCapability {
+						blazeUsageNegotiated.Store(true)
 					}
 					if capability.GetStringValue() == blazeTaggedCapability {
 						blazeTaggedNegotiated.Store(true)

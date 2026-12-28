@@ -19,7 +19,6 @@ from app.core_wireguard_deployment.domain import (
     peer_host_offset,
     reserved_offsets,
 )
-from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.inbound_admission import admitted_subscription_pairs
 from app.db.models import (
     Admin,
@@ -96,7 +95,7 @@ async def tunnel_grants(db: AsyncSession, profile, now: datetime) -> list[dict] 
     if not zones:
         return None
     active = select(saved.c.id).where(saved.c.id == profile["source_config_id"], saved.c.archived_at.is_(None))
-    if not await db.scalar(active) or (await read_blazecore_traffic_accounting(db)).enabled:
+    if not await db.scalar(active):
         return []
     policy = await hwid_settings()
     tags = {tag for tag, _ in zones}

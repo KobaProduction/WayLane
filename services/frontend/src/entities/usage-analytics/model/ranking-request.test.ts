@@ -9,6 +9,15 @@ const query = (filters = defaults, parent?: string, hidden: RankingExclusions = 
   new URLSearchParams(rankingQuery(filters, hidden, RANKING_PAGE_SIZE, now, parent)!)
 
 describe('observed UUID usage requests', () => {
+  test('subscription detail opens a seven-day server report even for a hidden subscription', () => {
+    const focused = initialRankingFilters(now, S)
+    const params = query(focused, undefined, { node: [N], subscription: [S] })
+    expect(params.get('subscription_uuid')).toBe(S)
+    expect(params.get('group_by')).toBe('node')
+    expect(params.has('exclude_subscription_uuids')).toBe(false)
+    expect(focused.span).toBe('7')
+    expect(initialRankingFilters(now, 'bad')).toEqual(defaults)
+  })
   test('ranks the whole database by the selected metric before paging and drilling', () => {
     const parent = query({ ...defaults, metric: 'upload', status: 'active' }, S)
     expect(parent.get('group_by')).toBe('node')

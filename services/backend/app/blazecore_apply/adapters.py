@@ -22,7 +22,6 @@ from app.core_configs_catalog.adapters.document import encode_source, is_documen
 from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
 from app.core_configs_catalog.adapters.scoped_grants import scoped_vless_listener
 from app.core_configs_catalog.domain import new_managed_tag
-from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.editor_history import snapshot
 from app.db.models import blazecore_apply_plans as plans, core_editor_history as history
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
@@ -113,11 +112,8 @@ class BackendProfiles:
                     raise ApplyConflict(
                         "Rename managed XHTTP/REALITY inbound to a portable tag before applying"
                     ) from exc
-        if any(scoped_vless_listener(entry) for entry in entries):
-            if profile and profile["ports"]:
-                raise ApplyConflict("Inbound groups cannot be combined with node-wide public listeners")
-            if (await read_blazecore_traffic_accounting(self.db, lock=True)).enabled:
-                raise ApplyConflict("BlazeCore traffic accounting does not support inbound groups")
+        if profile and profile["ports"] and any(scoped_vless_listener(entry) for entry in entries):
+            raise ApplyConflict("Inbound groups cannot be combined with node-wide public listeners")
         return await document_profile_payload(self.db, {**(profile or {"ports": {}, "host": None}), "revision": revision + 1,
                                           "encrypted_native_config": encode_source(entries)})
 

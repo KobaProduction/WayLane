@@ -53,8 +53,10 @@ from app.blazecore_replacement.domain import (
 )
 from app.blazecore_usage.adapters import (
     BLAZE_ACCESS_CAPABILITY,
+    SCOPED_USAGE,
     BlazeAccessReport,
     BlazeAccountingError,
+    blaze_credential_digest,
     build_blaze_grants,
     invalidate_blaze_billing,
     lock_running_blaze,
@@ -216,7 +218,7 @@ def _xray_pin_payload(xray) -> dict[str, str]:
 SERVER_CAPABILITIES = [
     PRIVATE_TLS_CAPABILITY,
     connections.CAPABILITY,
-    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, PEER_CAPABILITY,
+    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, PEER_CAPABILITY, SCOPED_USAGE,
     core_commands.CAPABILITY, core_commands.PROGRESS, core_commands.POWER, core_commands.PREPARE,
     core_commands.PREPARE_CONFIG, PULL_CAPABILITY, AGENT_PULL_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
     BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE,
@@ -501,10 +503,7 @@ class AgentBinarySession:
                 MessageToDict(message.payload, preserving_proto_field_name=True))
         except ValidationError as exc:
             raise ValueError("invalid BlazeCore access snapshot") from exc
-        if (report.peer_sync_id or report.peer_document_revision) and PEER_CAPABILITY not in self._session_capabilities:
-            raise ValueError("Tunnel access was not negotiated")
-        if report.scopes is not None and TAGGED_CAPABILITY not in self._session_capabilities:
-            raise ValueError("Inbound access was not negotiated")
+        self._require_report_capabilities(report)
         prior = self._blaze_report
         if not self._is_fresh_blaze_report(prior, message.generation, report):
             return
@@ -515,16 +514,55 @@ class AgentBinarySession:
         if self._retry_blaze_settlement or prior is None or prior[:2] != (message.generation, report):
             await self._settle_blaze_replacement(observe_grants(message.generation, report, received_at))
 
+    def _require_report_capabilities(self, report):
+        if (report.peer_sync_id or report.peer_document_revision) and PEER_CAPABILITY not in self._session_capabilities:
+            raise ValueError("Tunnel access was not negotiated")
+        if report.scopes is not None and TAGGED_CAPABILITY not in self._session_capabilities:
+            raise ValueError("Inbound access was not negotiated")
+        if any(s.usage for s in (report.scopes or {}).values()) and SCOPED_USAGE not in self._session_capabilities:
+            raise ValueError("Inbound usage was not negotiated")
+
     async def _record_current_blaze_access(self, generation: int, report: BlazeAccessReport) -> bool:
         try:
             async with SessionLocal() as db:
-                return await record_blaze_report(db, self.node_uuid, generation, report, session=self._session_id)
+                return await record_blaze_report(
+                    db, self.node_uuid, generation, report, session=self._session_id, verify_scopes=self._verified_scopes,
+                )
         except (SQLAlchemyError, BlazeAccountingError) as exc:
             # A failed optional diagnostic/accounting write must stop lease renewal,
             # not terminate otherwise healthy control.
             self._blaze_report = None
             logger.warning("BlazeCore access observation unavailable (%s)", type(exc).__name__)
             return False
+
+    async def _verified_scopes(self, db, generation, report, now):
+        profile = await self._blaze_profile(db, generation, lock=True)
+        if not profile or not await self._blaze_profile_allows_grants(db, profile, report, now):
+            return []
+        grants = await scoped_grants(db, profile, report.scopes, now)
+        rows = []
+        for tag, scope in report.scopes.items():
+            attempt = self._scope_attempts.get(tag)
+            if not attempt or not scope.applied_sync_id or str(scope.applied_sync_id) != attempt.sync_id:
+                continue
+            revision = profile["revision"]
+            key = self._grant_key(generation, report, (tag, str(revision), report.runtime_generation), grants[tag])
+            if key == attempt.key and int(scope.revision) == int(attempt.revision) + 1:
+                rows.extend(self._verified_subjects(tag, scope, revision, attempt, grants[tag], now))
+        return rows
+
+    @staticmethod
+    def _verified_subjects(tag, scope, revision, attempt, grants, now):
+        if scope.active != len(grants) or len(grants) != len(attempt.expiries):
+            return []
+        allowed = {grant["subscription_uuid"]: (grant, expiry)
+                   for grant, expiry in zip(grants, attempt.expiries, strict=True)}
+        rows = []
+        for subject, up, down, expiry in scope.usage:
+            grant, issued = allowed.get(str(subject), (None, None))
+            if grant and int(expiry) == issued and issued > now.timestamp():
+                rows.append((tag, subject, revision, blaze_credential_digest(grant), up, down, issued))
+        return rows
 
     async def _settle_blaze_replacement(self, seen: GrantObservation) -> None:
         self._retry_blaze_settlement = False

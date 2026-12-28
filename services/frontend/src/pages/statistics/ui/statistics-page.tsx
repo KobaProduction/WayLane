@@ -37,7 +37,8 @@ function NodeStatusStatistics() {
 }
 
 function SectionContent({ section }: { section: StatisticsSection }) {
-  if (section === 'live-usage') return <TrafficRankingPanel />
+  const { search } = useLocation()
+  if (section === 'live-usage') return <TrafficRankingPanel key={search} subscription={new URLSearchParams(search).get('subscription_uuid') ?? ''} />
   if (section === 'telemetry') return <NodeStatusStatistics />
   return <ArchiveStatistics key={section} section={section} />
 }

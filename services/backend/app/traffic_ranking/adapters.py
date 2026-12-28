@@ -1,15 +1,20 @@
-"""SQL read model for autonomous Xray only; the historic matrix and quota counters are unrelated."""
+"""SQL read model for verified directional Xray and BlazeCore observations; the historic matrix and quota counters are unrelated."""
 
 from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, cast, func, literal, null, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Subscription, node_agent_registrations, node_agent_xray_usage_hours
+from app.db.models import (
+    Subscription,
+    node_agent_blazecore_usage_hours,
+    node_agent_registrations,
+    node_agent_xray_usage_hours,
+)
 
 from .domain import Filters, RankedEntity, Ranking, Sort, TrafficBucket, TrafficCounts, TrafficSnapshot, TrafficSummary
 
-HOURS = node_agent_xray_usage_hours
+HOURS = union_all(select(node_agent_xray_usage_hours), select(node_agent_blazecore_usage_hours)).subquery("usage_hours")
 NODES = node_agent_registrations
 
 

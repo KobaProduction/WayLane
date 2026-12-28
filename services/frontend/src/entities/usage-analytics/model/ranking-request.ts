@@ -11,10 +11,11 @@ const utcDayStart = (ms: number) => Math.floor(ms / DAY) * DAY
 const observationEnd = (ms: number) => Math.floor(ms / HOUR) * HOUR + HOUR
 const utcInput = (ms: number) => new Date(ms).toISOString().slice(0, 13) + ':00'
 
-export function initialRankingFilters(now: number): RankingFilters {
+export function initialRankingFilters(now: number, subscription = ''): RankingFilters {
   const end = observationEnd(now)
-  return { group: 'subscription', metric: 'total_bytes', span: '7', start: utcInput(end - 168 * HOUR),
-    end: utcInput(end), period: 'day', status: '', nodeId: '', subscriptionId: '', include: false }
+  const focused = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(subscription)
+  return { group: focused ? 'node' : 'subscription', metric: 'total_bytes', span: '7', start: utcInput(end - 168 * HOUR),
+    end: utcInput(end), period: 'day', status: '', nodeId: '', subscriptionId: focused ? subscription : '', include: focused }
 }
 
 function customWindow(filters: RankingFilters, latest: number) {

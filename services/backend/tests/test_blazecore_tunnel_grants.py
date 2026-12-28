@@ -354,8 +354,8 @@ async def test_admission_checks_runtime_capacity_and_revalidates_static_routes(t
             await db.commit()
             assert await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
             await db.commit()
-            with pytest.raises(DevicePoolExhausted):
-                await fetch("device-3")
+            seed, _ = await fetch("device-3")
+            assert seed == bytes([3]) * 32
     finally:
         await engine.dispose()
 

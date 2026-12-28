@@ -2,8 +2,7 @@
 
 The existing authenticated Node WSS is the only transport. The group binding
 is explicit; never infer admission from the presence of a subscription UUID.
-Commercial counters change only behind an independent explicit accounting gate;
-read-only observations remain the default.
+Commercial counters require confirmed grants and an enabled accounting setting.
 """
 
 import hashlib
@@ -37,7 +36,9 @@ from app.db.models import (
     node_agent_blazecore_desired,
     node_agent_blazecore_groups,
     node_agent_blazecore_profiles,
+    node_agent_blazecore_scope_cursors,
     node_agent_blazecore_usage,
+    node_agent_blazecore_usage_hours,
     node_agent_registrations,
     subscriptions_groups_association,
 )
@@ -89,7 +90,22 @@ class BlazeAccessSample(BaseModel):
         return exact_uint64(value) if value is not None else None
 
 
+SCOPED_USAGE = "blazecore.inbound-usage.v1"
+
+
 class BlazeScopeReport(BaseModel):
+    usage: list[tuple[UUID4, DecimalUint64, DecimalUint64, DecimalUint64]] = Field(default_factory=list, max_length=4096)
+
+    @field_validator("usage")
+    @classmethod
+    def validate_usage(cls, rows):
+        if len({row[0] for row in rows}) != len(rows):
+            raise ValueError("Duplicate scoped subject")
+        for _, up, down, expiry in rows:
+            for counter in (up, down, expiry):
+                exact_uint64(counter)
+        return rows
+
     model_config = ConfigDict(extra="forbid")
     revision: DecimalUint64
     active: int = Field(ge=0, le=MAX_EPOCH_SUBJECTS)
@@ -123,6 +139,8 @@ class BlazeAccessReport(BaseModel):
 
     @model_validator(mode="after")
     def unique_subjects(self):
+        if sum(len(s.usage) for s in (self.scopes or {}).values()) > MAX_EPOCH_SUBJECTS:
+            raise ValueError("Too many scoped counters")
         if (self.peer_sync_id is None) != (self.peer_profile_revision is None):
             raise ValueError("Incomplete peer receipt")
         if self.runtime_generation == "0" or len({s.subscription_uuid for s in self.subjects}) != len(self.subjects):
@@ -352,6 +370,13 @@ class SqlUsageStore:
 
     async def record(self, sample: UsageSample, decision: SampleDecision, now: datetime) -> None:
         table = node_agent_blazecore_usage
+        if decision.charge:
+            previous = (await self.db.execute(select(table.c.uplink, table.c.downlink).where(
+                table.c.node_uuid == self.node, table.c.epoch == self.epoch,
+                table.c.subscription_uuid == sample.subscription,
+            ))).one()
+            await add_usage_hour(self.db, self.node, sample.subscription, now,
+                                 int(sample.uplink) - int(previous.uplink), int(sample.downlink) - int(previous.downlink))
         await self.db.execute(update(table).where(
             table.c.node_uuid == self.node, table.c.epoch == self.epoch,
             table.c.subscription_uuid == sample.subscription,
@@ -365,8 +390,76 @@ class SqlUsageStore:
         await self.db.commit()
 
 
+async def add_usage_hour(db, node, subject, now, up, down):
+    hours = node_agent_blazecore_usage_hours
+    bucket = now.replace(minute=0, second=0, microsecond=0)
+    key = {"node_uuid": node, "subscription_uuid": subject, "bucket_start": bucket}
+    match = (hours.c.node_uuid == node, hours.c.subscription_uuid == subject, hours.c.bucket_start == bucket)
+    # Caller holds the registration row lock for this Node.
+    prev = (await db.execute(select(hours).where(*match))).mappings().one_or_none()
+    if prev is None:
+        await db.execute(insert(hours).values(**key, uplink=up, downlink=down))
+        return
+    if max(prev["uplink"] + up, prev["downlink"] + down) > MAX_TOTAL_BYTES:
+        raise BlazeAccountingError("BlazeCore hourly counter overflow")
+    await db.execute(update(hours).where(*match).values(
+        uplink=prev["uplink"] + up, downlink=prev["downlink"] + down,
+    ))
+
+
+async def reconcile_scopes(store, report, verify_scopes):
+    subjects = {row[0] for scope in report.scopes.values() for row in scope.usage}
+    enabled, active = await store.lock_report(tuple(subjects))
+    if not active:
+        return False
+    if enabled and subjects and verify_scopes:
+        now = datetime.now(UTC)
+        verified = await verify_scopes(store.db, store.generation, report, now)
+        await apply_scoped_usage(store, verified, now)
+    await store.commit()
+    return True
+
+
+async def apply_scoped_usage(store, verified, now):
+    if not verified:
+        return
+    cursors = node_agent_blazecore_scope_cursors
+    rows = (await store.db.execute(select(cursors).where(cursors.c.node_uuid == store.node))).mappings()
+    previous = {(row["tag"], row["subscription_uuid"]): row for row in rows}
+    totals = {}
+    for tag, subject, revision, digest, up, down, expires in verified:
+        key = {"node_uuid": store.node, "tag": tag, "subscription_uuid": subject}
+        state = {"generation": store.generation, "epoch": store.epoch, "profile_revision": revision, "credential_digest": digest}
+        delta = await advance_cursor(store.db, previous.get((tag, subject)), key, state, up, down, expires, now)
+        if delta:
+            sent, received = totals.get(subject, (0, 0))
+            totals[subject] = sent + delta[0], received + delta[1]
+    for subject, (up, down) in totals.items():
+        if await store.charge(subject, up + down, now):
+            await store.request_reconcile()
+        await add_usage_hour(store.db, store.node, subject, now, up, down)
+
+
+async def advance_cursor(db, previous, key, state, up, down, expires, now):
+    table = node_agent_blazecore_scope_cursors
+    values = {**state, "uplink": up, "downlink": down, "expires": expires}
+    if previous is None:
+        await db.execute(insert(table).values(**key, **values))
+        return None
+    same = all(previous[k] == v for k, v in state.items())
+    delta = int(up) - int(previous["uplink"]), int(down) - int(previous["downlink"])
+    if same and min(delta) < 0:
+        return None
+    if same and not sum(delta) and previous["expires"] == expires:
+        return None
+    await db.execute(update(table).where(*(table.c[k] == v for k, v in key.items())).values(**values))
+    if same and previous["expires"] > now.timestamp() and sum(delta):
+        return delta
+    return None
+
+
 async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int, report: BlazeAccessReport,
-                              *, session: str | None = None) -> bool:
+                              *, session: str | None = None, verify_scopes=None) -> bool:
     sync_id = str(report.applied_sync_id) if report.applied_sync_id is not None else None
     snapshot = UsageSnapshot(
         report.revision, sync_id, report.runtime_generation,
@@ -378,4 +471,6 @@ async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int,
                        "document_revision": report.peer_document_revision,
                        "runtime_generation": report.runtime_generation, "at": datetime.now(UTC).timestamp()}
     store = SqlUsageStore(db, node_uuid, generation, str(report.epoch), observation=observation)
+    if report.scopes is not None:
+        return await reconcile_scopes(store, report, verify_scopes)
     return await reconcile_usage(store, snapshot, lambda: datetime.now(UTC))
