@@ -1,7 +1,7 @@
 import { type Subscription } from '@/entities/subscription'
 import type { ProductSubscriptionPatch } from './product-subscriptions'
 
-export type SubscriptionEditDraft = { groups: number[]; expiresAt: string; traffic: string; devices: string }
+export type SubscriptionEditDraft = { note: string; groups: number[]; expiresAt: string; traffic: string; devices: string }
 
 const mebibyte = 1024 ** 2
 const gibibyte = 1024 ** 3
@@ -36,6 +36,7 @@ function localMinute(value: string) {
 
 export function subscriptionEditDraft(item: Subscription): SubscriptionEditDraft {
   return {
+    note: item.note ?? '',
     groups: item.group_ids,
     expiresAt: item.expire_at ? localMinute(item.expire_at) : '',
     traffic: item.traffic_limit == null ? '' : String(item.traffic_limit),
@@ -51,6 +52,7 @@ export function subscriptionPatch(
   version: string, initial: SubscriptionEditDraft, next: SubscriptionEditDraft,
 ): ProductSubscriptionPatch {
   const patch: ProductSubscriptionPatch = { expected_version: version }
+  if (initial.note.trim() !== next.note.trim()) patch.note = next.note.trim() || null
   if (!sameGroups(initial.groups, next.groups)) patch.group_ids = next.groups
   if (initial.expiresAt !== next.expiresAt) patch.expire_at = next.expiresAt ? new Date(next.expiresAt).toISOString() : null
   if (initial.traffic !== next.traffic) patch.traffic_limit = next.traffic === '' ? null : Number(next.traffic)
@@ -59,7 +61,7 @@ export function subscriptionPatch(
 }
 
 export function isSubscriptionDraftChanged(initial: SubscriptionEditDraft, next: SubscriptionEditDraft) {
-  return !sameGroups(initial.groups, next.groups) || initial.expiresAt !== next.expiresAt ||
+  return initial.note.trim() !== next.note.trim() || !sameGroups(initial.groups, next.groups) || initial.expiresAt !== next.expiresAt ||
     initial.traffic !== next.traffic || initial.devices !== next.devices
 }
 

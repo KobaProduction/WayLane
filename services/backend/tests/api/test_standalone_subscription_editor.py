@@ -40,9 +40,9 @@ def groups(access_token):
 
 
 @contextmanager
-def operated_subscription(owner, actor, groups):
+def operated_subscription(owner, actor, groups, **fields):
     uuid = str(uuid4())
-    data(client.post(ROOT, headers=actor, json={"uuid": uuid, "group_ids": groups}), 201)
+    data(client.post(ROOT, headers=actor, json={"uuid": uuid, "group_ids": groups, **fields}), 201)
     try:
         yield f"{ROOT}/{uuid}"
     finally:
@@ -78,6 +78,28 @@ def delegated(token, access, *, read=1, update=1, choices=True, group_read=False
 def edit(path, headers, version, status=200, **changes):
     response = client.patch(path, headers=headers, json={"expected_version": version, **changes})
     return data(response, status)
+
+
+def test_operator_note_round_trip(access_token):
+    headers = auth_headers(access_token)
+    with operated_subscription(headers, headers, [], note="  Дом  ") as path:
+        initial = data(client.get(path, headers=headers), 200)
+        assert initial["note"] == "Дом"
+        items = data(client.get(ROOT, headers=headers), 200)["items"]
+        assert next(row for row in items if row["uuid"] == initial["uuid"])["note"] == "Дом"
+        version = initial["edit_version"]
+        edit(path, headers, version, 422, note="x" * 501)
+        changed = edit(path, headers, version, note="я" * 500)
+        assert changed["note"] == "я" * 500
+        assert changed["policy_revision"] == initial["policy_revision"]
+        edit(path, headers, version, 409, note="stale")
+        kept = edit(path, headers, changed["edit_version"], device_limit=2)
+        assert kept["note"] == changed["note"]
+        mixed = edit(path, headers, kept["edit_version"], device_limit=3, note="  Work ")
+        assert mixed["note"] == "Work"
+        cleared = edit(path, headers, mixed["edit_version"], note=None)
+        assert "note" not in cleared
+        assert "note" not in data(client.get(path, headers=headers), 200)
 
 
 def test_create_without_origin_or_groups_returns_the_committed_record(access_token, monkeypatch):

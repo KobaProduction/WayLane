@@ -398,6 +398,7 @@
     "allTime": "Choose a date range to see a chart."
   },
   "subscriptionOperator": {
+    "note": "Note (optional)",
     "accessActions": "Access and devices",
     "singleConfirm": {
       "disable": "VPN access for this subscription will be disabled.",

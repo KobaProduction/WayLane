@@ -20,6 +20,15 @@ test('standalone edit uses exact loaded revision, preserves current groups and w
     .toEqual({ expected_version: 'new', traffic_limit: null })
 })
 
+test('notes are trimmed, cleared explicitly and omitted on unrelated changes', () => {
+  const initial = subscriptionEditDraft({ ...item, note: 'Дом' })
+  expect(isSubscriptionDraftChanged(initial, { ...initial, note: ' Дом ' })).toBe(false)
+  expect(isSubscriptionDraftChanged(initial, { ...initial, note: '' })).toBe(true)
+  expect(subscriptionPatch('v', initial, { ...initial, note: '  ' })).toEqual({ expected_version: 'v', note: null })
+  expect(subscriptionPatch('v', initial, { ...initial, note: ' A ' })).toEqual({ expected_version: 'v', note: 'A' })
+  expect(subscriptionPatch('v', initial, { ...initial, devices: '1' })).toEqual({ expected_version: 'v', device_limit: 1 })
+})
+
 test('traffic editor offers MiB, GiB and TiB with GiB as the unlimited default', () => {
   expect(trafficUnits.map(unit => unit.scale)).toEqual([2 ** 20, 2 ** 30, 2 ** 40])
   expect(trafficLimitInput('')).toEqual({ scale: 2 ** 30, value: '' })

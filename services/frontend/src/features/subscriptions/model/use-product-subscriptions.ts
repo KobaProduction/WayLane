@@ -50,12 +50,13 @@ function useProductCreate(t: Text, canCreate: boolean, afterCreate: () => void) 
 
 type CreateModel = ReturnType<typeof useProductCreate>
 
-export function submitProductSubscription(event: FormEvent, model: CreateModel) {
+export function submitProductSubscription(event: FormEvent<HTMLFormElement>, model: CreateModel) {
   const { groupIds, expiresAt, deviceLimit, create } = model
   event.preventDefault()
   if (create.isPending) return
   const expires = expiresAt ? new Date(expiresAt).toISOString() : undefined
-  create.mutate({ group_ids: groupIds, device_limit: deviceLimit ? Number(deviceLimit) : undefined, expire_at: expires })
+  const note = String(new FormData(event.currentTarget).get('note') ?? '').trim() || undefined
+  create.mutate({ note, group_ids: groupIds, device_limit: deviceLimit ? Number(deviceLimit) : undefined, expire_at: expires })
 }
 
 type Refresh = () => Promise<unknown>

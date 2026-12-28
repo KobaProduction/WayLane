@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { Textarea } from '@/shared/ui/textarea'
 import { patchProductSubscription } from '../api/product-subscriptions'
 import {
   isSubscriptionDraftChanged, safeSubscriptionDetail, subscriptionEditDraft, subscriptionErrorStatus,
@@ -109,6 +110,10 @@ function SubscriptionOverview({ item, busy, copyLink, actions, state }: Settings
   const { t } = useTranslation()
   return <TabsContent value="general" forceMount className="mt-4 data-[state=inactive]:hidden">
     <fieldset disabled={busy} className="min-w-0 space-y-4">
+      {state ? <label className="block space-y-1 text-sm">{t('subscriptionOperator.note')}
+        <Textarea dir="auto" rows={2} maxLength={500} value={state.draft.note}
+          onChange={event => { const note = event.currentTarget.value; state.setDraft(old => ({ ...old, note })) }} />
+      </label> : item.note && <p dir="auto" className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{item.note}</p>}
       <SubscriptionLimits item={item} state={state} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         {state ? <label className="min-w-0 flex-1 basis-52 space-y-1 text-sm">{t('subscriptionExpiry')}

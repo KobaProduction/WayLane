@@ -1,6 +1,7 @@
 """Narrow SQL/read projection for a standalone subscription's operator editor."""
 
 import re
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
@@ -47,6 +48,13 @@ def editable_current_groups(admin: AdminDetails, row: Subscription) -> list[Grou
     visible = set(row.group_ids if allowed is None else allowed)
     return [GroupSimple(id=group.id, name=group.name) for group in row.groups
             if group.id in visible and not group.is_disabled]
+
+
+async def save_standalone_note(db: AsyncSession, row: Subscription, note: str | None) -> None:
+    """Save metadata on the locked row without scheduling network changes."""
+    row.note = (note or "").strip() or None
+    row.edit_at = datetime.now(UTC)
+    await db.commit()
 
 
 def standalone_version(row: Subscription) -> str:

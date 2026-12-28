@@ -1,6 +1,7 @@
 export type CommercialEntitlement = 'active' | 'payment_required' | 'suspended' | 'expired' | 'cancelled'
 
 export interface Subscription {
+  note?: string | null
   allowed_actions?: string[]
   owner?: { id: number; username: string }
   uuid: string

@@ -12,6 +12,7 @@ import PageHeader from '@/shared/ui/page-header'
 import { Button } from '@/shared/ui/button'
 import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
 import { Input } from '@/shared/ui/input'
+import { Textarea } from '@/shared/ui/textarea'
 import { Separator } from '@/shared/ui/separator'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
@@ -71,9 +72,10 @@ function CatalogItemIdentity({ model: { t }, item, remember }: ItemProps) {
   return <Link to={{ search: subscriptionDetailSearch(search, item.uuid) }} preventScrollReset
     state={{ subscriptionDetailFromList: true }} data-subscription-link={item.uuid}
     onClick={event => remember(event.currentTarget)} aria-haspopup="dialog"
-    aria-label={t('subscriptionOperator.openDetails') + ': ' + item.uuid}
-    className="inline-flex max-w-full items-center rounded-sm text-start text-sm font-medium hover:text-primary underline-offset-2 hover:underline focus-visible:outline-2">
-    <bdi className="min-w-0 break-all whitespace-normal">{item.uuid}</bdi>
+    aria-label={[t('subscriptionOperator.openDetails'), item.note, item.uuid].filter(Boolean).join(' · ')}
+    className="inline-flex max-w-full flex-col items-start rounded-sm text-start text-sm font-medium hover:text-primary underline-offset-2 hover:underline focus-visible:outline-2">
+    {item.note && <bdi className="line-clamp-2 max-w-full break-words whitespace-normal [overflow-wrap:anywhere]">{item.note}</bdi>}
+    <bdi className={item.note ? 'text-muted-foreground max-w-full break-all whitespace-normal text-xs' : 'min-w-0 break-all whitespace-normal'}>{item.uuid}</bdi>
   </Link>
 }
 
@@ -200,6 +202,9 @@ function CreateSubscriptionDialog({ model }: ModelProps) {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader><DialogTitle>{t('createSubscription')}</DialogTitle><DialogDescription>{t('subscriptionCreateDescription')}</DialogDescription></DialogHeader>
           <form className="space-y-4" onSubmit={event => submitProductSubscription(event, form)}>
+            <label className="block space-y-1 text-sm">{t('subscriptionOperator.note')}
+              <Textarea name="note" dir="auto" rows={2} maxLength={500} disabled={create.isPending} />
+            </label>
             <SubscriptionGroupPicker selected={groupIds} onSelect={setGroupIds} />
             {create.isError && <p role="alert" className="text-destructive text-sm">
               {t('subscriptionOperator.createFailed')}{detail ? ': ' + detail : '.'}

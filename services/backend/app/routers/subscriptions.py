@@ -60,6 +60,7 @@ from app.subscription.adapters.standalone_editor import (
     can_edit_standalone,
     can_filter_groups,
     editable_current_groups,
+    save_standalone_note,
     standalone_version,
 )
 from app.subscription.application.entitlement import update_entitlement as apply_entitlement
@@ -91,6 +92,7 @@ router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
 
 
 class SubscriptionSummary(BaseModel):
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
     uuid: UUID
     allowed_actions: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     owner: AdminSimple | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -131,6 +133,7 @@ class SubscriptionEntitlementChange(BaseModel):
 
 
 class CreateSubscriptionRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
     uuid: UUID4 = Field(default_factory=uuid4)
     group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(default_factory=list, max_length=1000)
     expire_at: datetime | None = None
@@ -142,6 +145,7 @@ class CreateSubscriptionRequest(BaseModel):
 
 
 class StandaloneSubscriptionChange(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
     model_config = ConfigDict(extra="forbid")
     expected_version: str = Field(pattern=r"^[a-f0-9]{64}$")
     group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]] | None = Field(default=None, max_length=1000)
@@ -159,6 +163,8 @@ class StandaloneSubscriptionChange(BaseModel):
 
     def draft(self) -> SubscriptionModify:
         changes = self.model_dump(exclude_unset=True, exclude={"expected_version", "expire_at", "traffic_limit", "device_limit"})
+        if "note" in self.model_fields_set:
+            changes["note"] = (self.note or "").strip()
         if "expire_at" in self.model_fields_set:
             changes["expire"] = self.expire_at or 0
         if "traffic_limit" in self.model_fields_set:
@@ -223,6 +229,7 @@ async def _summary(
     return SubscriptionSummary(
         uuid=subscription.uuid,
         owner=owner,
+        note=subscription.note,
         allowed_actions=_detail_actions(admin, subscription) if admin else None,
         managed=is_core_managed(subscription),
         entitlement=subscription.entitlement,
@@ -353,6 +360,7 @@ async def create_subscription(
         db,
         new_user=InternalSubscriptionCreate(
             uuid=body.uuid,
+            note=(body.note or "").strip() or None,
             status=SubscriptionStatus.active,
             group_ids=body.group_ids,
             expire=body.expire_at,
@@ -605,6 +613,9 @@ async def edit_standalone_subscription(
         raise HTTPException(403, "This subscription is not editable by the panel operator")
     if body.expected_version != standalone_version(row):
         raise HTTPException(409, "Subscription changed; reload before saving")
+    if body.model_fields_set == {"expected_version", "note"}:
+        await save_standalone_note(db, row, body.note)
+        return await _summary(row, admin)
     if body.group_ids is not None:
         await _require_active_groups(db, admin, body.group_ids, retained=row.group_ids)
     operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
