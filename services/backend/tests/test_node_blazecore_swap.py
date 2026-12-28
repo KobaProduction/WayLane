@@ -53,7 +53,7 @@ MODERN = [*LEGACY, BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY]
 
 
 @pytest.mark.parametrize("failure", [
-    None, "downgrade", "receipt_unavailable", "profile_superseded", "legacy_active", "reported_preflight_failure",
+    None, "already_active", "downgrade", "receipt_unavailable", "profile_superseded", "legacy_active", "reported_preflight_failure",
 ])
 def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch, failure):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
@@ -183,6 +183,9 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             receipt = {"operation_id": operation, "mode": "swap", "epoch": epoch,
                        "native_generation": "7", "disruptive": False, "sections": ["inbounds"],
                        "objects": [{"section": "inbounds", "name": "local-qa", "operation": "added"}]}
+            already_active = failure == "already_active"
+            if already_active:
+                receipt.update(sections=[], objects=[])
             if failure == "reported_preflight_failure":
                 await report({"operation_id": operation, "revision": 1, "status": "error",
                               "error_code": "profile_restart_required"})
@@ -304,7 +307,7 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             if failure == "downgrade":
                 await advertise(LEGACY)
             await session._push_blaze_profile()
-            if failure:
+            if failure and not already_active:
                 await session._push_blaze_profile()
                 assert session.outgoing.empty(), "missing or stale confirmation must not cause an unbound reload"
                 async with sessions() as db:
@@ -320,7 +323,8 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             assert confirmed["expected_mode"] == "swap"
             assert confirmed["expected_epoch"] == epoch and confirmed["expected_runtime"] == "7"
             assert confirmed["operation_id"] == operation
-            for reply_epoch, native in ((str(uuid4()), "8"), (epoch, "7")):
+            accepted = "7" if already_active else "8"
+            for reply_epoch, native in ((str(uuid4()), accepted), (epoch, "6" if already_active else "7")):
                 await session.receive(control.new_message(
                     "blazecore_config_result", node, core_id=BLAZE_CORE_ID, generation=3,
                     payload={"revision": 1, "status": "applied", "epoch": reply_epoch, "native_generation": native},
@@ -329,12 +333,12 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                     assert (await apply_plan.lookup(db, config_id, operation))["status"] == "queued"
             await session.receive(control.new_message(
                 "blazecore_config_result", node, core_id=BLAZE_CORE_ID, generation=3,
-                payload={"revision": 1, "status": "applied", "epoch": epoch, "native_generation": "8"},
+                payload={"revision": 1, "status": "applied", "epoch": epoch, "native_generation": accepted},
             ))
             async with sessions() as db:
                 applied = await apply_plan.lookup(db, config_id, operation)
                 assert applied["status"] == "applied" and applied["mode"] == "swap"
-                assert applied["epoch"] == epoch and applied["native_generation"] == "8"
+                assert applied["epoch"] == epoch and applied["native_generation"] == accepted
             async with sessions() as db:
                 replay = await assign_blazecore_config(UUID(config_id), ConfirmedApply(
                     node_uuid=UUID(node), expected_generation=3, expected_profile_revision=0,

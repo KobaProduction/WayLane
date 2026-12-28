@@ -485,7 +485,12 @@ class AgentBinarySession:
             return False
         current = int(receipt.native_generation)
         mode = pin.get("mode")
-        return (mode == "swap" and current > previous) or (mode in {"patch", "unchanged"} and current == previous)
+        if mode == "swap":
+            # Node also accepts an explicit "unchanged" reply from Core and
+            # verifies it against the live generation before reporting applied.
+            empty_plan = pin.get("sections") == [] and pin.get("objects") == []
+            return current > previous or (empty_plan and current == previous)
+        return mode in {"patch", "unchanged"} and current == previous
 
     async def _receive_blazecore_access(self, message: pb.Envelope) -> None:
         self._require_blaze_access(message)
