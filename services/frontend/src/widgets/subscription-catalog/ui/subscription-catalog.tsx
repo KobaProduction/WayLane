@@ -137,10 +137,10 @@ function SubscriptionTableRow(props: ItemProps) {
 
 function catalogColumns(showOwner: boolean) {
   return [
-    { label: 'subscriptionUuid', css: showOwner ? 'w-[30%] whitespace-normal md:w-[23%]' : 'w-[30%] whitespace-normal' },
-    { label: 'subscriptionOperator.noteColumn', css: 'w-[23%] whitespace-normal md:w-[19%]' },
+    { label: 'subscriptionUuid', css: showOwner ? 'w-[26%] whitespace-normal md:w-[23%]' : 'w-[26%] whitespace-normal md:w-[30%]' },
+    { label: 'subscriptionOperator.noteColumn', css: 'w-1/5 whitespace-normal md:w-[19%]' },
     ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden md:table-cell md:w-[14%]' }] : []),
-    { label: 'status', css: 'w-1/5 whitespace-normal md:w-[14%]' },
+    { label: 'status', css: 'w-1/4 whitespace-normal md:w-[14%]' },
     { label: 'subscriptionManageDevices', css: 'hidden whitespace-normal text-center md:table-cell md:w-[11%]' },
     { label: 'subscriptionBrowse.traffic', css: 'text-center whitespace-normal' },
   ]
@@ -149,7 +149,7 @@ function catalogColumns(showOwner: boolean) {
 function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
   const { t, rights, page } = model
   return <div className="overflow-hidden rounded-lg border">
-    <Table className="min-w-[34rem] table-fixed md:min-w-[54rem]" aria-label={t('subscriptions')}>
+    <Table className="table-fixed [overflow-wrap:anywhere] max-md:[&_td]:px-1 max-md:[&_th]:px-1" aria-label={t('subscriptions')}>
       <TableHeader><TableRow>
         {rights.canBulk && <TableHead scope="col" className="w-10"><CatalogPageSelection model={model} /></TableHead>}
         {catalogColumns(rights.showOwner).map(({ label, css }) => <TableHead scope="col" key={label} className={css}>{t(label)}</TableHead>)}

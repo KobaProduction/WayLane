@@ -15,7 +15,7 @@ const server = await openFixtureServer({
 let browser
 const uuid = 'a1100000-0000-4000-8000-000000000001'
 const record = {
-  uuid, managed: false, entitlement: 'payment_required', entitlement_revision: 0, technical_status: 'disabled',
+  uuid, note: 'Home router', managed: false, entitlement: 'payment_required', entitlement_revision: 0, technical_status: 'disabled',
   group_ids: [4, 6], expire_at: null, traffic_limit: 2147483648, used_traffic: 1073741824,
   device_tracking: false, device_limit: null, effective_device_limit: 0,
 }
@@ -68,6 +68,13 @@ try {
   const table = page.getByRole('table', { name: 'Subscriptions', exact: true })
   await table.getByRole('row').nth(1).waitFor()
   await table.getByText('1 GiB / 2 GiB', { exact: true }).waitFor()
+  const headers = await table.getByRole('columnheader').allTextContents()
+  const uuidIndex = headers.indexOf(title('subscriptionUuid'))
+  assert.ok(uuidIndex >= 0)
+  assert.equal(headers[uuidIndex + 1], title('subscriptionOperator.noteColumn'))
+  const cells = table.getByRole('row').nth(1).getByRole('cell')
+  assert.equal(await cells.nth(uuidIndex).getByRole('link', { name: new RegExp(uuid) }).textContent(), uuid)
+  assert.equal(await cells.nth(uuidIndex + 1).textContent(), record.note)
   assert.equal(await table.evaluate(element => element.scrollWidth <= 390), true, 'compact mobile table fits the viewport')
   await page.getByRole('searchbox', { name: 'Subscription ID' }).fill('A110')
   const search = waitForCatalog('uuid_search', 'a110')
@@ -102,6 +109,7 @@ try {
   await page.getByLabel(title('gridView'), { exact: true }).click()
   const card = page.getByRole('article').filter({ has: page.getByRole('link', { name: new RegExp(uuid) }) })
   await card.getByText('1 GiB / 2 GiB', { exact: true }).waitFor()
+  await card.getByText(record.note, { exact: true }).waitFor()
   const gridIdentity = card.getByRole('link', { name: new RegExp(uuid) })
   await gridIdentity.focus()
   await page.keyboard.press('Enter')
