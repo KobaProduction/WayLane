@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -10,6 +11,8 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.blazecore_apply.adapters import BackendProfiles
+from app.blazecore_apply.domain import ApplyConflict
 from app.blazecore_native_gate.adapters.document import (
     BlazeDocumentEditorInput,
     BlazeNativeEditorInput,
@@ -71,6 +74,35 @@ def test_existing_xhttp_names_survive_assignment_edit_and_restore(name):
     updated = update_managed_xhttp_entry(original.entries, **edit.model_dump(exclude={"operation"}))
     assert BlazeDocumentEditorInput(**revision, entries=updated).entries[0]["name"] == name
     assert BlazeDocumentEditorInput(**revision, entries=original.entries).entries[0] == listener
+
+
+@pytest.mark.parametrize("legacy_name", ["xhttp packet-up 1", "_edge", "Москва", "x" * 65])
+def test_checked_apply_rejects_nonportable_managed_xhttp_tags(legacy_name):
+    entry = managed_xhttp_entry("xhttp-packet-up-1", "127.0.0.1", 29351, "/up")
+    entry["name"] = legacy_name
+    # Historical documents remain readable/editable; checked apply must fail
+    # before dispatching a profile the Node will reject as invalid_profile.
+    legacy = BlazeDocumentEditorInput(expected_generation=3, expected_revision=1, entries=[entry])
+    assert legacy.entries[0]["name"] == legacy_name
+    with pytest.raises(ApplyConflict, match="portable tag"):
+        asyncio.run(BackendProfiles(None).candidate(None, legacy.entries, 0))
+
+
+def test_checked_apply_accepts_portable_dev_xhttp_tag(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def billing_disabled(_db, *, lock):
+        assert lock
+        return SimpleNamespace(enabled=False)
+
+    monkeypatch.setattr("app.blazecore_apply.adapters.read_blazecore_traffic_accounting", billing_disabled)
+    entry = managed_xhttp_entry("xhttp-packet-up-1", "127.0.0.1", 29351, "/uploadFile1")
+    entry["protocol"].update(noSSEHeader=True, uplinkHTTPMethod="GET", sessionIDKey="X-Upload-Token",
+                             sessionIDPlacement="header", seqKey="chunk_id", seqPlacement="query")
+    prepared = asyncio.run(BackendProfiles(None).candidate(None, [entry], 0))
+    inbound = prepared["document"]["inbounds"]["xhttp-packet-up-1"]
+    assert inbound["protocol"] == entry["protocol"]
+    assert inbound["routing"] == "xhttp-packet-up-1"
 
 
 @pytest.mark.parametrize("model,extra", [(NewManagedXhttpInput, {"expected_revision": 1}),

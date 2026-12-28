@@ -21,6 +21,7 @@ from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, is_document_source, read_source
 from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
 from app.core_configs_catalog.adapters.scoped_grants import scoped_vless_listener
+from app.core_configs_catalog.domain import new_managed_tag
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.editor_history import snapshot
 from app.db.models import blazecore_apply_plans as plans, core_editor_history as history
@@ -104,6 +105,14 @@ class BackendProfiles:
 
     async def candidate(self, profile, entries, revision):
         validate_document_entries(entries, profile["ports"] if profile else {})
+        for entry in entries:
+            if scoped_vless_listener(entry):
+                try:
+                    new_managed_tag(entry["name"])
+                except ValueError as exc:
+                    raise ApplyConflict(
+                        "Rename managed XHTTP/REALITY inbound to a portable tag before applying"
+                    ) from exc
         if any(scoped_vless_listener(entry) for entry in entries):
             if profile and profile["ports"]:
                 raise ApplyConflict("Inbound groups cannot be combined with node-wide public listeners")
