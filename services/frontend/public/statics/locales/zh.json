@@ -449,6 +449,7 @@
     "subscriptionSearchHint": "输入完整或部分订阅 UUID。"
   },
   "subscriptionOperator": {
+    "noteColumn": "备注",
     "note": "备注（可选）",
     "openDetails": "打开订阅",
     "editDetails": "编辑订阅",

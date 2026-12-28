@@ -398,6 +398,7 @@
     "allTime": "Choose a date range to see a chart."
   },
   "subscriptionOperator": {
+    "noteColumn": "Note",
     "note": "Note (optional)",
     "accessActions": "Access and devices",
     "singleConfirm": {

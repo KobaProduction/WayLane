@@ -72,11 +72,15 @@ function CatalogItemIdentity({ model: { t }, item, remember }: ItemProps) {
   return <Link to={{ search: subscriptionDetailSearch(search, item.uuid) }} preventScrollReset
     state={{ subscriptionDetailFromList: true }} data-subscription-link={item.uuid}
     onClick={event => remember(event.currentTarget)} aria-haspopup="dialog"
-    aria-label={[t('subscriptionOperator.openDetails'), item.note, item.uuid].filter(Boolean).join(' · ')}
-    className="inline-flex max-w-full flex-col items-start rounded-sm text-start text-sm font-medium hover:text-primary underline-offset-2 hover:underline focus-visible:outline-2">
-    {item.note && <bdi className="line-clamp-2 max-w-full break-words whitespace-normal [overflow-wrap:anywhere]">{item.note}</bdi>}
-    <bdi className={item.note ? 'text-muted-foreground max-w-full break-all whitespace-normal text-xs' : 'min-w-0 break-all whitespace-normal'}>{item.uuid}</bdi>
+    aria-label={t('subscriptionOperator.openDetails') + ': ' + item.uuid}
+    className="inline-flex max-w-full items-center rounded-sm text-start text-sm font-medium hover:text-primary underline-offset-2 hover:underline focus-visible:outline-2">
+    <bdi className="min-w-0 break-all whitespace-normal">{item.uuid}</bdi>
   </Link>
+}
+
+function CatalogNote({ note }: { note: Subscription['note'] }) {
+  if (!note) return <span className="text-muted-foreground">—</span>
+  return <bdi className="line-clamp-2 whitespace-pre-wrap [overflow-wrap:anywhere]" title={note}>{note}</bdi>
 }
 
 function OwnerLink({ item }: { item: Subscription }) {
@@ -96,6 +100,10 @@ function SubscriptionCard(props: ItemProps) {
       <SubscriptionStatusBadge item={item} />
     </div>
     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      {item.note && <div className="col-span-full min-w-0">
+        <dt className="text-muted-foreground text-xs">{t('subscriptionOperator.noteColumn')}</dt>
+        <dd><CatalogNote note={item.note} /></dd>
+      </div>}
       {rights.showOwner && <div className="min-w-0"><dt className="text-muted-foreground text-xs">{t('subscriptionActions.owner')}</dt><dd><OwnerLink item={item} /></dd></div>}
       {item.expire_at && <div><dt className="text-muted-foreground text-xs">{t('subscriptionExpiry')}</dt><dd>{new Date(item.expire_at).toLocaleDateString()}</dd></div>}
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionManageDevices')}</dt><dd><SubscriptionDeviceUsage item={item} /></dd></div>
@@ -115,6 +123,7 @@ function SubscriptionTableRow(props: ItemProps) {
     <TableCell><CatalogItemIdentity {...props} />
       {rights.showOwner && <div className="mt-1 md:hidden"><OwnerLink item={item} /></div>}
     </TableCell>
+    <TableCell><CatalogNote note={item.note} /></TableCell>
     {rights.showOwner && <TableCell className="hidden md:table-cell"><OwnerLink item={item} /></TableCell>}
     <TableCell><div className="flex flex-col items-start gap-1">
       <SubscriptionStatusBadge item={item} />
@@ -128,10 +137,11 @@ function SubscriptionTableRow(props: ItemProps) {
 
 function catalogColumns(showOwner: boolean) {
   return [
-    { label: 'subscriptionUuid', css: showOwner ? 'w-2/5 whitespace-normal md:w-[31%]' : 'w-2/5 whitespace-normal' },
-    ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden md:table-cell md:w-1/5' }] : []),
-    { label: 'status', css: 'w-1/3 whitespace-normal md:w-[16%]' },
-    { label: 'subscriptionManageDevices', css: 'hidden whitespace-normal text-center md:table-cell md:w-[14%]' },
+    { label: 'subscriptionUuid', css: showOwner ? 'w-[30%] whitespace-normal md:w-[23%]' : 'w-[30%] whitespace-normal' },
+    { label: 'subscriptionOperator.noteColumn', css: 'w-[23%] whitespace-normal md:w-[19%]' },
+    ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden md:table-cell md:w-[14%]' }] : []),
+    { label: 'status', css: 'w-1/5 whitespace-normal md:w-[14%]' },
+    { label: 'subscriptionManageDevices', css: 'hidden whitespace-normal text-center md:table-cell md:w-[11%]' },
     { label: 'subscriptionBrowse.traffic', css: 'text-center whitespace-normal' },
   ]
 }
@@ -139,7 +149,7 @@ function catalogColumns(showOwner: boolean) {
 function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
   const { t, rights, page } = model
   return <div className="overflow-hidden rounded-lg border">
-    <Table className="table-fixed" aria-label={t('subscriptions')}>
+    <Table className="min-w-[34rem] table-fixed md:min-w-[54rem]" aria-label={t('subscriptions')}>
       <TableHeader><TableRow>
         {rights.canBulk && <TableHead scope="col" className="w-10"><CatalogPageSelection model={model} /></TableHead>}
         {catalogColumns(rights.showOwner).map(({ label, css }) => <TableHead scope="col" key={label} className={css}>{t(label)}</TableHead>)}

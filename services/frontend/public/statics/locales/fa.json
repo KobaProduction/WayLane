@@ -448,6 +448,7 @@
     "subscriptionSearchHint": "تمام یا بخشی از UUID اشتراک را وارد کنید."
   },
   "subscriptionOperator": {
+    "noteColumn": "یادداشت",
     "note": "یادداشت (اختیاری)",
     "openDetails": "باز کردن اشتراک",
     "editDetails": "ویرایش اشتراک",
