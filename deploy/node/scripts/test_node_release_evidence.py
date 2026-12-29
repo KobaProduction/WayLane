@@ -55,8 +55,8 @@ def raw(value: dict) -> bytes:
 
 def approved_plan(observation: dict, release: dict, **overrides):
     intent = plan.Intent(plan.DEV_ORIGIN, NODE, CHALLENGE, 5, OLD, SOURCE_SHA,
-                         evidence.sha(raw(release)), evidence.sha(raw(observation)))
-    return plan.make_plan(replace(intent, **overrides), observation, raw(observation), release, raw(release), NOW)
+                         NEW, evidence.sha(raw(observation)))
+    return plan.make_plan(replace(intent, **overrides), observation, raw(observation), release, NOW)
 
 
 class PlannerTest(unittest.TestCase):
@@ -85,7 +85,7 @@ class PlannerTest(unittest.TestCase):
         for changed in (
             {"origin": "https://waylane.koba.nexus"}, {"node_uuid": NODE2}, {"challenge": "b" * 32},
             {"expected_generation": 4}, {"current_image": NEW}, {"expected_source_sha": "6" * 40},
-            {"trusted_receipt_sha256": "7" * 64}, {"trusted_observation_sha256": "8" * 64},
+            {"expected_image": evidence.REPOSITORY + "@sha256:" + "7" * 64}, {"trusted_observation_sha256": "8" * 64},
         ):
             with self.subTest(**changed), self.assertRaises(evidence.EvidenceError):
                 approved_plan(snapshot(), receipt(), **changed)

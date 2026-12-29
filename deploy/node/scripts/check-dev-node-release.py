@@ -49,7 +49,7 @@ class Intent:
     expected_generation: int
     current_image: str
     expected_source_sha: str
-    trusted_receipt_sha256: str
+    expected_image: str
     trusted_observation_sha256: str
 
 
@@ -60,7 +60,7 @@ def validate_intent(intent: Intent) -> None:
     need(integer(intent.expected_generation), "current Node operation generation is required")
     need(official_image(intent.current_image), "immutable official current Node required for rollback")
     need(matches(SHA40, intent.expected_source_sha), "accepted full build source commit required")
-    need(matches(SHA64, intent.trusted_receipt_sha256), "independently verified release receipt checksum required")
+    need(official_image(intent.expected_image), "immutable target Node image required")
     need(matches(SHA64, intent.trusted_observation_sha256), "trusted DEV observation checksum required")
 
 
@@ -124,20 +124,20 @@ def observation_expiry(observation: dict[str, Any], intent: Intent, now: datetim
     return min(measured, last_seen) + FRESH_WINDOW
 
 
-def check_release(raw: bytes, release: dict[str, Any], intent: Intent) -> str:
-    need(hmac.compare_digest(sha(raw), intent.trusted_receipt_sha256), "release receipt checksum mismatch")
+def check_release(release: dict[str, Any], intent: Intent) -> str:
     validate_release(release)
+    need(release["image"] == intent.expected_image, "receipt is not for the selected Node image")
     need(release["source_sha"] == intent.expected_source_sha, "receipt is not for the accepted build source")
     need(release["image"] != intent.current_image, "DEV Node already uses this immutable image")
     return release["image"]
 
 
 def make_plan(intent: Intent, observation: dict[str, Any], observation_raw: bytes,
-              release: dict[str, Any], raw: bytes, now: datetime) -> dict[str, Any]:
+              release: dict[str, Any], now: datetime) -> dict[str, Any]:
     validate_intent(intent)
     need(hmac.compare_digest(sha(observation_raw), intent.trusted_observation_sha256), "DEV observation checksum mismatch")
     expires = observation_expiry(observation, intent, now)
-    image = check_release(raw, release, intent)
+    image = check_release(release, intent)
     operation = f"/api/node-registry/nodes/{intent.node_uuid}/operation"
     return {
         "state": "dry_run_operator_review_required", "mutation_performed": False, "panel_origin": DEV_ORIGIN,
@@ -172,7 +172,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--expected-generation", required=True, type=int)
     root.add_argument("--current-image", required=True)
     root.add_argument("--expected-source-sha", required=True)
-    root.add_argument("--trusted-receipt-sha256", required=True)
+    root.add_argument("--expected-image", required=True)
     root.add_argument("--trusted-observation-sha256", required=True)
     return root
 
@@ -180,11 +180,11 @@ def parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = parser().parse_args()
     intent = Intent(args.dev_origin, args.node_uuid, args.challenge, args.expected_generation, args.current_image,
-                    args.expected_source_sha, args.trusted_receipt_sha256, args.trusted_observation_sha256)
+                    args.expected_source_sha, args.expected_image, args.trusted_observation_sha256)
     try:
         evidence, observed = read_object(args.observation)
-        release, raw = read_object(args.release_receipt)
-        result = make_plan(intent, evidence, observed, release, raw, datetime.now(UTC))
+        release, _ = read_object(args.release_receipt)
+        result = make_plan(intent, evidence, observed, release, datetime.now(UTC))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
     except EvidenceError as err:

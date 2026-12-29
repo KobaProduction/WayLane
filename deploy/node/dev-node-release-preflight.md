@@ -20,16 +20,12 @@ documented [Koba/tambov WayLane Development Node](../../docs/deployment/README.m
 2. Open the **successful** `Publish independently replaceable WayLane Node` run
    in `KobaProduction/WayLane`. Verify its exact tag, checked-out full commit,
    run ID and attempt against the already accepted source. Download that run's
-   `node-release-receipt-<run-id>-<attempt>` artifact. Copy the hash for
-   `node-release-receipt.json` from the official job summary, **not** from an
-   untrusted file or the artifact ZIP digest. The job hashes the published OCI
-   index and amd64 manifest and checks the pulled immutable image's config
-   digest, Linux amd64, source revision label, and Node entrypoint. This is
-   evidence from the trusted CI job, **not** a detached signature or proof that
-   the image is deployed. Do not mark an unverified job or manually typed
-   receipt as trusted. If local policy requires separate signature
-   verification, perform it through the approved official verifier before
-   trusting the release; this script does not add a signer or verify a signature.
+   `node-release-receipt-<run-id>-<attempt>` artifact. Use the authenticated GitHub
+   artifact metadata to check the ZIP digest automatically. Check the OCI
+   index against the selected immutable image and the amd64 manifest and
+   config descriptors against the release receipt. Pass that selected image
+   to the planner. The planner checks the exact repository, image and source
+   commit without a separate checksum for the JSON file.
 3. Independently confirm the same dedicated DEV enrollment in the approved DEV
    panel/deployment inventory. Pick a fresh 128-bit hexadecimal **challenge**
    (not a credential). Save only the sanitized observation below, assembled
@@ -79,7 +75,7 @@ python3 deploy/node/scripts/check-dev-node-release.py \
   --observation dev-node-observation.json \
   --trusted-observation-sha256 "$OBSERVED_SHA256" \
   --release-receipt node-release-receipt.json \
-  --trusted-receipt-sha256 "$RECEIPT_SHA256_FROM_VERIFIED_CI" \
+  --expected-image "$SELECTED_NODE_IMAGE" \
   --dev-origin https://dev.waylane.koba.nexus --node-uuid "$APPROVED_DEV_NODE_UUID" \
   --challenge "$THIS_CAPTURE_CHALLENGE" --expected-generation "$CURRENT_OPERATION_GENERATION" \
   --current-image "$CURRENT_EXACT_NODE_PIN" --expected-source-sha "$ACCEPTED_FULL_COMMIT"
@@ -104,8 +100,7 @@ Recovery must be `succeeded/completed`, selected Agent image must be exactly
 from this same seed with `node.ghcr-pull.v1`. No second registration, guessed
 UUID, active operation or implicit image rollback is accepted.
 
-The original release-receipt SHA requirement for ordinary updates is
-**unchanged**. For this one-time handoff, the separate planner instead
+For this one-time handoff, the separate planner
 accepts the **SHA-256 of the specific GitHub Actions artifact ZIP displayed
 independently by GitHub in the successful official run's Artifacts table**
 (`Copy artifact digest`). Do not use a self-calculated ZIP hash as the
