@@ -7,7 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.domain import change_native_group_policy, local_proxy_entry, public_native_routes
@@ -21,6 +21,7 @@ from app.routers.saved_core_configs import (
     save_blazecore_editor_document,
 )
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def group():
@@ -154,7 +155,7 @@ def test_editor_dns_and_url_test_are_strictly_typed():
 def test_dns_url_test_and_native_group_save_atomically_under_single_cas(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'dns-url-test.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

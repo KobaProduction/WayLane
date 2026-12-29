@@ -78,6 +78,14 @@ def test_freeform_domain_mutation_leaves_persistence_as_the_cas_authority():
     assert losing.events == store.events
 
 
+@pytest.mark.parametrize("routing", [{}, {"rules": []}])
+def test_implicit_and_empty_routes_keep_editor_shape_and_block_by_default(routing):
+    entries = [{"name": "listener", "address": "127.0.0.1:12345", **routing}]
+    record = parse_source(serialize_source(entries))
+    assert record["document"]["routing"]["listener"] == {"rules": [], "default": {"type": "reject"}}
+    assert project_record(record) == entries
+
+
 def test_codec_roundtrips_v1_and_never_admits_legacy_json_as_a_document():
     entries = [
         {"global_settings": {"reload_grace_secs": 9, "unmapped_setting": {"fake": [1]}}},

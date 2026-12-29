@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.core_configs_catalog.domain.anti_dpi import is_managed_automatic_rule
+from app.core_configs_catalog.domain.routing_rules import blocked_fallback
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ def _operator_listener_name(name: str) -> None:
 
 
 def local_proxy_entry(name: str, kind: str, port: int, username: str, password: str) -> dict:
-    """Construct an authenticated loopback listener with explicit DIRECT egress."""
+    """Construct an authenticated loopback listener with egress blocked until routed."""
     if kind not in {"mixed", "socks"}:
         raise ValueError("Unsupported local proxy protocol")
     _operator_listener_name(name)
@@ -51,8 +52,7 @@ def local_proxy_entry(name: str, kind: str, port: int, username: str, password: 
     return {
         "name": name, "address": f"127.0.0.1:{port}", "transport": "tcp",
         "protocol": {"type": kind, "username": username, "password": password, "udp_enabled": False},
-        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
-                   "client_chain": {"protocol": {"type": "direct"}}}],
+        "rules": [blocked_fallback()],
     }
 
 
@@ -151,8 +151,7 @@ def managed_xhttp_entry(name: str, bind_host: str, port: int, path: str) -> dict
             "protocol": {"type": "vless", "managed_users": True,
                          "decryption": "none", "udp_enabled": False},
         },
-        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
-                   "client_chain": {"protocol": {"type": "direct"}}}],
+        "rules": [blocked_fallback()],
     }
 
 
@@ -231,7 +230,7 @@ def _native_egress_protocols(value: Any, depth: int = 0) -> set[str]:
 
 
 def _native_route_rule(entry: dict) -> dict | None:
-    """Only rebind a single allow route, leaving the tunnel's local block intact."""
+    """Only rebind a single fallback, leaving the tunnel's local block intact."""
     from app.core_configs_catalog.domain.wireguard import default_tunnel_rules
 
     rules = entry.get("rules")
@@ -240,6 +239,8 @@ def _native_route_rule(entry: dict) -> dict | None:
     if not isinstance(rules, list) or len(rules) != 1 or not isinstance(rules[0], dict):
         return None
     rule = rules[0]
+    if rule == blocked_fallback():
+        return rule
     if rule.get("action") != "allow" or "client_chains" in rule:
         return None
     conditions = rule.get("conditions")
@@ -247,9 +248,7 @@ def _native_route_rule(entry: dict) -> dict | None:
             and "mask" not in rule and "masks" not in rule:
         return None
     route = rule.get("client_chain")
-    if route is None or isinstance(route, str):
-        return rule
-    if route == {"protocol": {"type": "direct"}}:
+    if route is None or isinstance(route, str) or route == {"protocol": {"type": "direct"}}:
         return rule
     return None
 
@@ -344,6 +343,8 @@ def _public_egress_group(entry: dict) -> dict:
 
 
 def _public_route_mode(entry: dict, rule, chain) -> str:
+    if rule and rule["action"] == "block":
+        return "block"
     return ("group" if isinstance(chain, str) else
             "unassigned" if rule is not None and chain is None else
             "direct" if rule is not None else
@@ -387,23 +388,34 @@ def public_native_routes(entries: list[dict]) -> dict:
 def linked_native_route(entries: list[dict], inbound_name: str,
                         mode: str, group_name: str | None) -> list[dict]:
     """Rebind one supported rule, preserving all other native entries and secrets."""
-    if mode not in {"direct", "group"}:
+    if mode not in {"block", "direct", "group"}:
         raise ValueError("Unsupported native routing destination")
-    if mode == "direct" and group_name is not None:
-        raise ValueError("DIRECT route cannot refer to a client group")
+    if mode != "group" and group_name is not None:
+        raise ValueError("Built-in route cannot refer to a client group")
     if mode == "group" and (not isinstance(group_name, str) or not group_name):
         raise ValueError("A saved egress group is required")
     targets = [entry for entry in entries if entry.get("name") == inbound_name]
     if len(targets) != 1 or _native_route_rule(targets[0]) is None:
-        raise ValueError("Native inbound has no editable single allow rule")
+        raise ValueError("Native inbound has no editable fallback")
     if mode == "group" and not any(entry.get("client_group") == group_name
                                    or group_name in entry.get("document_sections", {}).get("chains", {})
                                    for entry in entries):
         raise ValueError("Selected egress group does not exist in this document")
     changed = deepcopy(entries)
     rule = next(entry for entry in changed if entry.get("name") == inbound_name)["rules"][-1]
-    rule["client_chain"] = group_name if mode == "group" else {"protocol": {"type": "direct"}}
+    _set_destination(rule, mode, group_name)
     return changed
+
+
+def _set_destination(rule: dict, mode: str, group_name: str | None) -> None:
+    if mode == "block":
+        if rule.get("conditions") != {"any_destination": True}:
+            raise ValueError("Cannot block a legacy source mask")
+        rule.pop("client_chain", None)
+        rule["action"] = "block"
+        return
+    rule["action"] = "allow"
+    rule["client_chain"] = group_name if mode == "group" else {"protocol": {"type": "direct"}}
 
 
 def _valid_probe_dns_name(hostname: str) -> bool:

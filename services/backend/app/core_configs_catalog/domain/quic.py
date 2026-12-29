@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 
+from app.core_configs_catalog.domain.routing_rules import blocked_fallback
+
 
 def _supported(entry: dict) -> bool:
     protocol = entry.get("protocol")
@@ -25,8 +27,7 @@ def _new_hysteria(name: str, change: dict, cert: str, key: str, password: str,
         "name": name, "address": change["address"], "transport": "quic",
         "quic_settings": {"cert": cert_id, "key": key_id, "alpn_protocols": ["h3"]},
         "protocol": {"type": "hysteria2", "password": password, "udp_enabled": change["udp_enabled"]},
-        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
-                   "client_chain": {"protocol": {"type": "direct"}}}],
+        "rules": [blocked_fallback()],
     }]
 
 

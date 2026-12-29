@@ -11,7 +11,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.db.base import Base
-from app.db.compiles_types import SqliteCompatibleBigInteger, WebAuthnBinary, WebAuthnChallenge, WebAuthnCredentialId
+from app.db.compiles_types import WebAuthnBinary, WebAuthnChallenge, WebAuthnCredentialId
 from config import database_settings
 
 # this is the Alembic Config object, which provides
@@ -23,10 +23,9 @@ if not config.get_main_option("sqlalchemy.url"):
     migration_url = os.getenv("SQLALCHEMY_MIGRATION_DATABASE_URL") or database_settings.url
     config.set_main_option("sqlalchemy.url", migration_url.replace("%", "%%"))
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# Embedded migrations share the caller's connection and logging configuration.
+if config.config_file_name is not None and config.attributes.get("connection") is None:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # add your model's MetaData object here
 # for 'autogenerate' support
@@ -41,15 +40,7 @@ target_metadata = Base.metadata
 
 
 def _compare_type(context, inspected_column, metadata_column, inspected_type, metadata_type) -> bool | None:
-    """Treat BIGINT and SqliteCompatibleBigInteger as equivalent on SQLite.
-
-    The custom type compiles to INTEGER for SQLite but may be reflected back as
-    BIGINT depending on how the table was originally created, which can produce
-    false-positive autogenerate diffs.
-    """
     dialect = context.dialect.name
-    if dialect == "sqlite" and _sqlite_bigint_equivalent(inspected_type, metadata_type):
-        return False
     if dialect == "mysql" and _mysql_webauthn_equivalent(inspected_type, metadata_type):
         return False
     if dialect == "postgresql" and _postgresql_json_equivalent(inspected_type, metadata_type):
@@ -57,10 +48,6 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
     return None
 
 
-def _sqlite_bigint_equivalent(inspected_type, metadata_type) -> bool:
-    return (isinstance(inspected_type, BigInteger) and isinstance(metadata_type, SqliteCompatibleBigInteger)) or (
-        isinstance(inspected_type, SqliteCompatibleBigInteger) and isinstance(metadata_type, BigInteger)
-    )
 
 
 def _mysql_webauthn_equivalent(inspected_type, metadata_type) -> bool:

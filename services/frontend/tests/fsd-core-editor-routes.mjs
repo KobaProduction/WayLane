@@ -73,7 +73,7 @@ const targets = [
 ]
 const legacyAssignments = [{
   node_uuid: nodeId, display_name: 'FSD Xray assigned server', registration_status: 'approved',
-  runtime_status: 'running', generation: 3, applied_generation: 3, outbound_tags: ['direct'], latency_supported: false,
+  runtime_status: 'running', generation: 3, applied_generation: 3, apply_available: false,
 }]
 function savedCoreRenames() {
   const documents = new Map([[xrayApi, xray], [blazeApi, blaze]])

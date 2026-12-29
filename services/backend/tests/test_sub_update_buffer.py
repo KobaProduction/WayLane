@@ -6,30 +6,20 @@ import asyncio
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import base
 from app.db.crud.subscription import get_subscriptions_sub_update_list, subscription_update
 from app.db.models import Subscription, SubscriptionUpdate
 from app.subscription_update_history.adapters import runtime as sub_update_buffer
+from tests.database import isolated_engine
 
 
 @pytest.fixture
 async def buffer_db(monkeypatch: pytest.MonkeyPatch):
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(engine.sync_engine, "connect")
-    def enable_foreign_keys(connection, _record):
-        cursor = connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+    engine = isolated_engine()
 
     async with engine.begin() as conn:
         await conn.run_sync(base.Base.metadata.create_all)

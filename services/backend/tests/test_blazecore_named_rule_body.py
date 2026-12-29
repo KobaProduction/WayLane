@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_catalog_fields.domain.codec import source_record
 from app.core_configs_catalog.adapters import repository
@@ -26,6 +26,7 @@ from app.routers.saved_core_configs import (
     save_blazecore_editor_document,
 )
 from tests.core_editor_fixtures import read_modern_entries
+from tests.database import isolated_engine
 
 INLINE = {"match": {"domain": ["sealed.example"]}, "action": {"type": "reject"}, "no_resolve": True}
 
@@ -120,7 +121,7 @@ def test_saved_named_body_preview_roundtrip_and_revision_fence(tmp_path, monkeyp
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'named-body.db'}")
+        engine = isolated_engine()
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)

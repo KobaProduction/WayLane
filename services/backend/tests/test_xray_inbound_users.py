@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.routers.node_registry import (
@@ -22,6 +22,7 @@ from app.routers.node_registry import (
     sync_xray_inbound_users,
 )
 from app.xray_inbound_accounts.domain import replace_inbound_users
+from tests.database import isolated_engine
 
 
 def baseline():
@@ -72,7 +73,7 @@ def test_user_replace_preserves_untouched_inbounds_and_secrets():
 
 def test_user_change_is_generation_guarded_and_authenticated(tmp_path):
     async def run():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "qa.db"))
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

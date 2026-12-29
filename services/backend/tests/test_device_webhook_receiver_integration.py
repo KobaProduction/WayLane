@@ -22,13 +22,14 @@ from uuid import uuid4
 import httpx
 import pytest
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.crud.hwid import delete_subscription_hwid, register_subscription_hwid, reset_subscription_hwids
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
 from app.device_webhook_delivery.adapters import runtime as device_webhook
+from tests.database import isolated_engine
 from tests.support.owner_webhooks import webhook_owner
 
 
@@ -63,7 +64,7 @@ async def test_real_receiver_validates_signed_device_lifecycle_and_retries(tmp_p
         stderr=asyncio.subprocess.DEVNULL,
     )
     base_url = f"http://127.0.0.1:{port}"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/device-lifecycle.db")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     sent = []
 

@@ -1,10 +1,12 @@
 """SQL projections for usage reports; scope and multi-query planning live inward."""
 
+from datetime import UTC, tzinfo
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
 from app.db.models import Node, NodeSubscriptionUsage, NodeUsage, Subscription, SubscriptionHWID, SubscriptionUpdate
+from app.db.report_calendar import local_day_bucket
 
 from .domain import RankedSeries
 
@@ -14,10 +16,10 @@ if TYPE_CHECKING:
     from .domain import HistoryPlan, MatrixPlan, ReportWindow, SeriesPlan, TrafficFilters
 
 
-def _bucket(db: AsyncSession, value, period: str):
+def _bucket(db: AsyncSession, value, period: str, window: ReportWindow, zone: tzinfo):
     dialect = db.bind.dialect.name
-    if dialect == "sqlite":
-        return func.strftime("%Y-%m-%dT%H:00:00", value) if period == "hour" else func.date(value)
+    if period == "day" and zone is not UTC:
+        return local_day_bucket(dialect, value, window.start, window.end, zone)
     if dialect in ("mysql", "mariadb"):
         return func.date_format(value, "%Y-%m-%d %H:00:00" if period == "hour" else "%Y-%m-%d")
     return func.date_trunc(period, value)
@@ -227,8 +229,9 @@ def _series_row(row, by_subscription: bool) -> dict[str, object]:
 
 
 class SqlAnalyticsReports:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, zone: tzinfo = UTC) -> None:
         self.db = db
+        self.zone = zone
 
     async def catalog_subscriptions(self, limit: int) -> list[dict[str, object]]:
         query = select(Subscription.uuid, Subscription.status, Subscription.online_at).order_by(Subscription.uuid)
@@ -247,7 +250,7 @@ class SqlAnalyticsReports:
     async def node_history(self, plan: HistoryPlan, limit: int) -> list[dict[str, object]]:
         direction = plan.direction_available
         table = NodeUsage if direction else NodeSubscriptionUsage
-        bucket = _bucket(self.db, table.created_at, plan.period)
+        bucket = _bucket(self.db, table.created_at, plan.period, plan.window, self.zone)
         query = _node_history_query(plan, bucket) if direction else _adjusted_history_query(plan, bucket)
         rows = (await self.db.execute(query.order_by(bucket, Node.id).limit(limit))).all()
         return [_history_row(row, direction) for row in rows]
@@ -281,6 +284,6 @@ class SqlAnalyticsReports:
     async def usage_series(
         self, plan: SeriesPlan, selected: list[RankedSeries], limit: int
     ) -> list[dict[str, object]]:
-        bucket = _bucket(self.db, NodeSubscriptionUsage.created_at, plan.period)
+        bucket = _bucket(self.db, NodeSubscriptionUsage.created_at, plan.period, plan.filters.window, self.zone)
         rows = (await self.db.execute(_usage_series_query(plan, selected, limit, bucket))).all()
         return [_series_row(row, plan.dimension == "subscription") for row in rows]

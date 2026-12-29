@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_runtime.adapters import connections
 from app.core_runtime.domain.connection_history import observed, visible
@@ -18,6 +18,8 @@ from app.db.models import Subscription, node_agent_registrations
 from app.node_binary_transport import adapters as binary
 from app.node_enrollment.adapters import SQLRegistry
 from app.routers import node_connections_http as http
+from tests.database import isolated_engine
+from tests.support.admins import seed_admin
 
 
 @pytest.mark.asyncio
@@ -77,7 +79,7 @@ async def test_core_frames_are_negotiated_validated_and_scoped(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generation_and_owner_filter(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'scope.db'}")
+    engine = isolated_engine()
     node, first, second = str(uuid4()), uuid4(), uuid4()
     now = datetime.now(UTC)
     try:
@@ -90,11 +92,13 @@ async def test_generation_and_owner_filter(tmp_path, monkeypatch):
                              action="start", runtime_status="running", reported_at=now, image_version="1.0", updated_at=now))
             assert await http._source(db, node, "xray", 2) == "ready"
             assert await http._source(db, node, "xray", 1) == "inactive"
-            db.add_all([Subscription(uuid=first, admin_id=1), Subscription(uuid=second, admin_id=2)])
+            owner = await seed_admin(db, "owner")
+            other = await seed_admin(db, "other")
+            db.add_all([Subscription(uuid=first, admin_id=owner.id), Subscription(uuid=second, admin_id=other.id)])
             await db.flush()
             monkeypatch.setattr(http, "is_scope_all", lambda *_: False)
             data = {"online": [{"subscription": str(first)}], "history": [{"subscription": str(second)}]}
-            actor = SimpleNamespace(is_owner=False, id=1)
+            actor = SimpleNamespace(is_owner=False, id=owner.id)
             assert set(await http._scope(db, actor, data)) == {str(first)}
     finally:
         await engine.dispose()

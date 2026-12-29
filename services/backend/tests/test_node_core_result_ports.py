@@ -16,7 +16,7 @@ def test_stale_generation_cannot_write_state_or_event():
         store.current.return_value = Current(3, 1, "deploy")
         report = CoreResult("n", "xray", "xray/default", 2, "running", "")
         assert not await accept_result(store, report)
-        assert store.mock_calls == [call.lock(), call.current(report)]
+        assert store.mock_calls == [call.current(report)]
 
     asyncio.run(run())
 
@@ -29,7 +29,7 @@ def test_result_losing_final_row_compare_does_not_publish_or_commit():
         report = CoreResult("n", "xray", "xray/default", 3, "running", "")
         assert not await accept_result(store, report)
         assert store.mock_calls == [
-            call.lock(), call.current(report), call.write(report, Applied(3, None)), call.rollback(),
+            call.current(report), call.write(report, Applied(3, None)), call.rollback(),
         ]
 
     asyncio.run(run())
@@ -42,7 +42,7 @@ def test_mismatched_negotiated_blaze_result_leaves_state_unchanged():
         report = CoreResult("n", "blazecore", "blazecore/default", 3, "running", "")
         with pytest.raises(ValueError, match="result/action mismatch"):
             await accept_result(store, report)
-        assert store.mock_calls == [call.lock(), call.current(report)]
+        assert store.mock_calls == [call.current(report)]
 
     asyncio.run(run())
 
@@ -59,7 +59,7 @@ def test_successful_report_keeps_status_write_and_event_atomic(status, error, ap
         report = CoreResult("n", "xray", "xray/default", 4, status, error)
         assert await accept_result(store, report)
         assert store.mock_calls == [
-            call.lock(), call.current(report), call.write(report, Applied(applied, error[:240] or None)),
+            call.current(report), call.write(report, Applied(applied, error[:240] or None)),
             call.publish_event(report, "reconfigure"), call.commit(),
         ]
 

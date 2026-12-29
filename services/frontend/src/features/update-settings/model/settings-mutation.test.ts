@@ -15,7 +15,7 @@ test('settings forms submit only their own section in one generated API envelope
 })
 
 test('local preferences, independent endpoints and invalid forms never produce a settings write', () => {
-  for (const section of ['theme', 'trafficAccounting', 'cleanup'] as const) {
+  for (const section of ['theme', 'cleanup'] as const) {
     assert.equal(settingsMutation(section, { [section]: {} }), null)
   }
   for (const draft of [null, [], { subscription: {} }, { hwid: false }, { data: { general: [] } }]) {

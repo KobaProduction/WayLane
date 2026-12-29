@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.core import active_numeric_cores
 from app.db.models import (
     CoreConfig,
@@ -92,7 +91,6 @@ class _SqlAssignedXray:
         self._rows: dict[str, RowMapping] = {}
 
     async def lock_assignments(self, target: str | None) -> list[AssignedRuntime]:
-        await begin_immediate_if_sqlite(self.db)
         eligible_core = select(CoreConfig.id).where(CoreConfig.id == self.core_id, active_numeric_cores()).exists()
         rows = (await self.db.execute(
             select(node_agent_xray_desired)

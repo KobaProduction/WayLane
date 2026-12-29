@@ -14,6 +14,7 @@ const MODE_LABELS = {
 
 function routeTargetName(mode: string, target: Group | undefined, tr: Translate) {
   if (target) return target.name
+  if (mode === 'block') return tr('nativeRuleBlock')
   if (mode === 'direct') return 'DIRECT'
   return tr(MODE_LABELS[mode as keyof typeof MODE_LABELS] ?? 'topologyMissingGroup')
 }

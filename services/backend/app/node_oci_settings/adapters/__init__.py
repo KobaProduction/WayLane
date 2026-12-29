@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import (
     node_agent_operations,
     node_agent_registrations,
@@ -27,7 +26,6 @@ class SQLRegistryStore:
         fields = node_agent_registrations.c
         query = select(fields.node_uuid).where(fields.node_uuid == node)
         if lock:
-            await begin_immediate_if_sqlite(self.db)
             query = query.with_for_update()
         return bool(await self.db.scalar(query))
 
@@ -115,7 +113,6 @@ async def shared_ghcr_metadata(db: AsyncSession) -> dict:
 
 
 async def save_shared_ghcr(db: AsyncSession, data: SharedGHCRWrite) -> dict:
-    await begin_immediate_if_sqlite(db)
     encrypted = encrypt_private_key(data.token)
     now = datetime.now(UTC)
     exists = await db.scalar(select(node_shared_registry_credentials.c.registry).where(
@@ -134,7 +131,6 @@ async def save_shared_ghcr(db: AsyncSession, data: SharedGHCRWrite) -> dict:
 
 
 async def clear_shared_ghcr(db: AsyncSession) -> dict:
-    await begin_immediate_if_sqlite(db)
     await db.execute(delete(node_shared_registry_credentials).where(
         node_shared_registry_credentials.c.registry == REGISTRY_KEY))
     await db.commit()

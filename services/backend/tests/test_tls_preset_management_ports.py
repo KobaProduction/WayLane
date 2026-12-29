@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import insert, select
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.acme_issuance.adapters import SqlAcmePublisher
 from app.acme_issuance.domain import AcmeError, IssuedCertificate
@@ -31,6 +31,7 @@ from app.tls_preset_management.domain import (
     ProtectedCertificate,
 )
 from app.xray_tls_refresh.domain import Dispatch
+from tests.database import isolated_engine
 from tests.test_tls_presets import make_pair
 from tests.tls_config_fixture import tls_config
 
@@ -191,7 +192,7 @@ async def test_delete_stops_at_first_live_dependency(dependency, events, reason)
 @pytest_asyncio.fixture
 async def certificate_db(monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     try:

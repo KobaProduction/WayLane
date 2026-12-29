@@ -84,8 +84,6 @@ async def preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> dict
 async def save[Snapshot](
     reader: DraftReader[Snapshot], writer: DraftWriter[Snapshot], draft: Draft,
 ) -> DraftWriteReceipt:
-    if draft.preset_binding_changes or draft.creating:
-        await writer.lock()
     created = await writer.create(writer.name(draft.name or "")) if draft.creating else None
     config_id = created["id"] if created is not None else draft.config_id
     document, original = await _load_save_entries(reader, draft, config_id)

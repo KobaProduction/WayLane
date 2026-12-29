@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
 from app.core_configs_catalog.adapters import editor as application, repository
@@ -39,6 +39,7 @@ from app.routers.saved_core_configs import (
     _editor_egress_change_payload,
 )
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def wg_hop(*, endpoint="vpn.example.org:51820", awg=False):
@@ -146,7 +147,7 @@ def test_saved_egress_forms_revisioned_and_ciphertext_protected(tmp_path, monkey
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'egress.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -251,7 +252,7 @@ def test_saved_native_egress_endpoint_revision_protected_and_sealed(tmp_path, mo
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'endpoint.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -399,7 +400,7 @@ def test_saved_egress_hop_patch_keeps_ciphertext_and_detects_conflicts(tmp_path,
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'hop-patch.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -474,7 +475,7 @@ def test_saved_native_hop_topology_changes_revision_and_keep_ciphertext(tmp_path
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'hop-order.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -576,7 +577,7 @@ def test_saved_native_insert_hop_revision_protects_secrets_and_avoids_node_apply
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'insert-egress-hop.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -651,7 +652,7 @@ def test_editor_document_previews_and_saves_ordered_egress_operations_once(tmp_p
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'egress-document.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

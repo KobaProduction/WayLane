@@ -38,6 +38,8 @@ def _ordered(statement: Select, sort: CatalogOrder) -> Select:
         CatalogOrder.expiry_last: (missing_last, expiry.desc()),
         CatalogOrder.traffic_first: (Subscription.used_traffic.asc(),),
         CatalogOrder.traffic_last: (Subscription.used_traffic.desc(),),
+        CatalogOrder.recent_activity: (Subscription.online_at.desc().nulls_last(),),
+        CatalogOrder.oldest_activity: (Subscription.online_at.asc().nulls_last(),),
     }
     return statement.order_by(*columns[sort], Subscription.uuid)
 

@@ -9,8 +9,8 @@ class CaseSensitiveString(String):
         super().__init__(length)
 
 
-class SqliteCompatibleBigInteger(BigInteger):
-    pass
+# Frozen Alembic revisions import this historical type name.
+SqliteCompatibleBigInteger = BigInteger
 
 
 class WebAuthnBinary(TypeDecorator):
@@ -62,17 +62,7 @@ class WebAuthnChallenge(TypeDecorator):
         return dialect.type_descriptor(LargeBinary(self.length))
 
 
-@compiles(SqliteCompatibleBigInteger, "sqlite")
-def compile_sqlite_compatible_big_integer(element, compiler, **kw):
-    return "INTEGER"
-
-
 # Modify how this type is handled for each dialect
-@compiles(CaseSensitiveString, "sqlite")
-def compile_cs_sqlite(element, compiler, **kw):
-    return f"VARCHAR({element.length}) COLLATE BINARY"  # BINARY is case-sensitive in SQLite
-
-
 @compiles(CaseSensitiveString, "postgresql")
 def compile_cs_postgresql(element, compiler, **kw):
     return f'VARCHAR({element.length}) COLLATE "C"'  # "C" collation is case-sensitive
@@ -152,12 +142,6 @@ def compile_days_diff_mysql(element, compiler, **kw):
     return f"DATEDIFF({col}, UTC_TIMESTAMP())"
 
 
-@compiles(DaysDiff, "sqlite")
-def compile_days_diff_sqlite(element, compiler, **kw):
-    col = compiler.process(element.column)
-    return f"(julianday({col}) - julianday('now'))"
-
-
 class DateDiff(FunctionElement):
     type = Numeric()
     name = "date_diff"
@@ -179,8 +163,3 @@ def compile_date_diff_mysql(element, compiler, **kw):
     # Elapsed days like the other dialects: DATEDIFF() counts calendar dates, so 10 seconds across midnight would be
     # a whole day and a reset cycle could end minutes after it started
     return f"TIMESTAMPDIFF(SECOND, {compiler.process(element.date2)}, {compiler.process(element.date1)}) / 86400"
-
-
-@compiles(DateDiff, "sqlite")
-def compile_date_diff_sqlite(element, compiler, **kw):
-    return f"julianday({compiler.process(element.date1)}) - julianday({compiler.process(element.date2)})"

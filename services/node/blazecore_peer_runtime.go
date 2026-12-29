@@ -17,6 +17,8 @@ type livePeerSet struct {
 	epoch      string
 	runtime    uint64
 	peers      []blazePeer
+	retired    []blazePeer
+	syncID     string
 	recovering bool
 }
 
@@ -46,7 +48,7 @@ func (s *livePeerSet) current(generation int, j blazeProfileJournal) bool {
 }
 
 func samePeer(a, b blazePeer) bool {
-	return a.Public == b.Public && a.Inbound == b.Inbound && slices.Equal(a.Addresses, b.Addresses)
+	return a.peerLabels == b.peerLabels && a.Public == b.Public && a.Inbound == b.Inbound && slices.Equal(a.Addresses, b.Addresses)
 }
 
 // A failed profile PUT leaves the old live peers in the Core. Preserve the
@@ -121,15 +123,23 @@ func (d *blazeCoreDriver) reconcilePeers(ctx context.Context, generation uint64,
 	if err != nil || !wire.matches(j, rt) {
 		return errBlazeConflict
 	}
+	if err := m.checkPeerAccounting(ctx, wire.Peers); err != nil {
+		return err
+	}
 	return d.installPeers(ctx, state, m, rt, j, wire.Peers, wire.ID)
 }
 
 func (d *blazeCoreDriver) installPeers(ctx context.Context, state blazeState, m blazeManagement, rt blazeRuntimeSnapshot, j blazeProfileJournal, peers []blazePeer, id string) error {
 	base := d.peerBase(state.AppliedGeneration)
 	// Renewals update only the deadline and acknowledgement, never the running sockets.
+	var retired []blazePeer
 	unchanged := !j.PeerActive && !j.PeerPending && len(peers) == 0
 	if d.peers.current(state.AppliedGeneration, j) {
 		unchanged = slices.EqualFunc(d.peers.peers, peers, samePeer)
+		if id != "" {
+			previous := append(slices.Clone(d.peers.retired), d.peers.peers...)
+			retired = retiredTrafficLabels(previous, peers, time.Now().Unix())
+		}
 	}
 	if !unchanged {
 		hot, err := m.hotPeerAPI(ctx)
@@ -159,7 +169,7 @@ func (d *blazeCoreDriver) installPeers(ctx context.Context, state blazeState, m 
 	if err := saveBlazeProfileJournal(base, j); err != nil {
 		return err
 	}
-	d.peers = &livePeerSet{generation: state.AppliedGeneration, epoch: j.Epoch, runtime: j.NativeGeneration, peers: peers}
+	d.peers = &livePeerSet{generation: state.AppliedGeneration, epoch: j.Epoch, runtime: j.NativeGeneration, peers: peers, retired: retired, syncID: id}
 	return nil
 }
 
@@ -247,6 +257,9 @@ func (d *blazeCoreDriver) expirePeers(ctx context.Context, now time.Time, recove
 		return true
 	}
 	if !j.PeerActive && !j.PeerPending {
+		if d.peers != nil && len(d.peers.retired) > 0 && d.peers.current(state.AppliedGeneration, j) {
+			return false
+		}
 		d.peers = &livePeerSet{}
 		return false
 	}

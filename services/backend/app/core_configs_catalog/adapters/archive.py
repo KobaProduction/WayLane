@@ -10,7 +10,6 @@ from app.blazecore_native_gate.adapters.document import decode_native_entries
 from app.core_configs_catalog.adapters.document import is_document_source, modern_entries
 from app.core_configs_catalog.adapters.native_json_view import protected_document_v1, protected_json_document
 from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
-from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.core import active_numeric_cores
 from app.db.models import (
     CoreConfig,
@@ -120,7 +119,6 @@ async def _change(db, table, target, row, archive):
 
 
 async def change_archive(db: AsyncSession, engine: str, identifier: str, archive: bool) -> str:
-    await begin_immediate_if_sqlite(db)
     try:
         table, target = catalog_target(engine, identifier)
         row = (await db.execute(select(table).where(target).with_for_update())).mappings().one_or_none()

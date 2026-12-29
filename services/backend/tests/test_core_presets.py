@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_preset_management.adapters.material import (
     build_preset,
@@ -24,6 +24,7 @@ from app.routers import core_presets as api
 from app.routers.core import XrayEditorPreview, preview_xray_document
 from app.routers.core_presets import BindingInput, PresetInput
 from app.tls_material.adapters.vault import decrypt_private_key
+from tests.database import isolated_engine
 
 
 def sample_private():
@@ -110,7 +111,7 @@ def build_preset_for_test(kind, body):
 async def test_presets_binding_projection_rotation_and_hydration(tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/core-presets.db")
+    engine = isolated_engine()
     factory = async_sessionmaker(engine, expire_on_commit=False)
     refreshed = []
 
@@ -205,7 +206,7 @@ async def test_presets_binding_projection_rotation_and_hydration(tmp_path, monke
 async def test_switch_reality_preset_back_to_manual_requires_valid_new_key(tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/manual-mode.db")
+    engine = isolated_engine()
     factory = async_sessionmaker(engine, expire_on_commit=False)
     refreshed = []
 
@@ -294,7 +295,7 @@ async def test_rename_only_preserves_encrypted_secret_and_rejects_stale_revision
     from app.routers.core_presets import PresetRenameInput
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/rename.db")
+    engine = isolated_engine()
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

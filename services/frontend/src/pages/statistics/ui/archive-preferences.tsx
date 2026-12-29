@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { Input } from '@/shared/ui/input'
 import { Table, TableBody, TableCell, TableRow } from '@/shared/ui/table'
 import type { useStatisticsModel } from '../model/use-statistics-model'
@@ -37,7 +38,7 @@ function ArchiveSubscriptionPreferences({ model }: { model: Model }) {
     <CardHeader><CardTitle>{title}</CardTitle><CardDescription>{t('statisticsSections.archiveSubscriptionPreferencesHint')}</CardDescription></CardHeader>
     <CardContent><Table aria-label={title} containerClassName="max-h-80">
       <TableBody>{catalog.subscriptions.map(item => <TableRow key={item.uuid}>
-        <th scope="row" className="break-all px-2 py-2 text-start font-normal"><bdi>{item.uuid}</bdi></th>
+        <th scope="row" className="break-all px-2 py-2 text-start font-normal"><CompactIdentifier value={item.uuid} /></th>
         <TableCell className="w-32">
           <StatisticsCheck checked={!settings.excludedSubscriptions.includes(item.uuid)}
             onChange={include => toggleSubscriptionExclusion(item.uuid, include)} label={t('statisticsSections.include')}

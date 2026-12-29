@@ -14,6 +14,9 @@ const inbound: NativeInboundRoute = {
 }
 
 test('native route preview distinguishes unknown/unassigned from deliberate DIRECT', () => {
+  assert.equal(nativeRoutingDestination({ ...inbound, mode: 'block' }, []), 'nativeRuleBlock')
+  assert.equal(nativeRoutingChoice({ ...inbound, mode: 'block' }), 'block')
+  assert.deepEqual(nativeRoutingUpdate(3, 'block', []), { expected_revision: 3, mode: 'block' })
   assert.equal(nativeRoutingDestination(inbound, groups), 'routeUnassigned')
   assert.equal(nativeRoutingChoice(inbound), '')
   assert.equal(nativeRoutingDestination({ ...inbound, mode: 'direct' }, groups), 'DIRECT')

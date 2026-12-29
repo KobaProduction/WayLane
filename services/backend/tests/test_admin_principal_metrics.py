@@ -1,17 +1,18 @@
 """Both principal readers report the same optional subscription metrics."""
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.admin_access.adapters.principal_metrics import PrincipalMetrics, project_principal, read_principal_metrics
 from app.admin_access.adapters.sessions import SQLSessionDirectory
 from app.db.base import Base
 from app.db.models import Admin, AdminRole, AdminUsageLogs, Subscription
+from tests.database import isolated_engine
 
 
 @pytest.mark.asyncio
 async def test_optional_principal_metrics_are_account_scoped(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'principals.db'}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

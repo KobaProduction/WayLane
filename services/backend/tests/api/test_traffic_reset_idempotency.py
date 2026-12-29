@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select, update
 
 from app.db import base
 from app.db.models import Subscription, SubscriptionTrafficResetOperation, SubscriptionUsageResetLogs
-from tests.api import IS_SQLITE, TestSession, client
+from tests.api import TestSession, client
 from tests.api.helpers import auth_headers
 
 
@@ -18,8 +18,7 @@ def isolated_application_sessions(monkeypatch):
     # TestClient and asyncio.run use independent event loops. PostgreSQL's
     # asyncpg connections cannot cross loops; reuse the suite's NullPool
     # session factory for internal GetDB() calls too.
-    if not IS_SQLITE:
-        monkeypatch.setattr(base, "SessionLocal", TestSession)
+    monkeypatch.setattr(base, "SessionLocal", TestSession)
 
 
 def test_keyed_traffic_reset_persists_receipt_and_preserves_new_usage(
@@ -79,10 +78,7 @@ def test_keyed_traffic_reset_persists_receipt_and_preserves_new_usage(
     # Independent operations remain legitimate. PostgreSQL uses independent
     # connections and the real owner-row lock, not an in-process mutex.
     next_route = f"/api/subscriptions/{sid}/traffic/resets/{uuid4()}"
-    if IS_SQLITE:
-        replies = [client.put(next_route, headers=core_sync_headers) for _ in range(2)]
-    else:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            replies = list(pool.map(lambda _: client.put(next_route, headers=core_sync_headers), range(2)))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(lambda _: client.put(next_route, headers=core_sync_headers), range(2)))
     assert all(reply.status_code == 200 for reply in replies), [reply.text for reply in replies]
     assert asyncio.run(observed()) == (0, 1, 2)

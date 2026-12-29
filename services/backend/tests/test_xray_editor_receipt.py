@@ -5,11 +5,12 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
+from tests.database import isolated_engine
 from tests.test_targeted_xray_assignment import PERMISSIONS, _app, _check_delivery, _rows, _seed
 
 
@@ -18,7 +19,7 @@ def test_editor_receipt_is_bound_to_attempt_principal_target_revision_and_genera
     tmp_path, monkeypatch, denied
 ):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'receipt.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         try:
             async with engine.begin() as conn:

@@ -7,13 +7,12 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.blazecore_release_catalog.adapters import GitHubAttestation, GitHubReleaseSource
 from app.blazecore_release_catalog.application import Catalog
 from app.core_runtime.adapters import node_commands as runtime
 from app.routers import node_blazecore_catalog_http as routes
-from tests.node_registry_fixture import node_http
+from tests.node_registry_fixture import node_http_with_sessions
 
 COMMIT = "b" * 40
 PREVIEW = f"sha-{COMMIT}-v0.38"
@@ -70,26 +69,22 @@ def fixture(*, revision=COMMIT, missing=False, preview=True, nightly=False):
     return Catalog(source), verifier, digest(index)
 
 
-async def confirm_stage(tmp_path, node, operation, image):
-    database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'node-http.db'}")
-    try:
-        async with async_sessionmaker(database, expire_on_commit=False)() as db:
-            command, = await runtime.claim(db, node)
-            assert command["operation_id"] == operation and command["request"]["image"] == image
-            receipt = SimpleNamespace(core_id="blazecore/default", operation="prepare", generation=1, status="ok")
-            payload = {"operation_id": operation, "version": "0.38", "image": image}
-            await runtime.receive_result(db, node, receipt, payload)
-            assert await runtime.prepared_blaze(db, node, payload)
-    finally:
-        await database.dispose()
+async def confirm_stage(sessions, node, operation, image):
+    async with sessions() as db:
+        command, = await runtime.claim(db, node)
+        assert command["operation_id"] == operation and command["request"]["image"] == image
+        receipt = SimpleNamespace(core_id="blazecore/default", operation="prepare", generation=1, status="ok")
+        payload = {"operation_id": operation, "version": "0.38", "image": image}
+        await runtime.receive_result(db, node, receipt, payload)
+        assert await runtime.prepared_blaze(db, node, payload)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", ["prerelease", "nightly"])
-async def test_preview_selected_and_queued_from_both_catalogs(tmp_path, monkeypatch, channel):
+async def test_preview_selected_and_queued_from_both_catalogs(monkeypatch, channel):
     catalog, verifier, pin = fixture(nightly=channel == "nightly")
     monkeypatch.setattr(routes, "_catalog_for", lambda key: catalog)
-    async with node_http(tmp_path) as client:
+    async with node_http_with_sessions() as (client, sessions):
         node = (await client.post("/api/node-registry/classic")).json()
         seen = await client.post("/api/node-control/heartbeat", json={
             "node_uuid": node["node_uuid"], "node_version": "fixture", "capabilities": sorted(routes._REQUIRED | {"core.runtime.v1", "core.prepare.v1"}),
@@ -113,7 +108,7 @@ async def test_preview_selected_and_queued_from_both_catalogs(tmp_path, monkeypa
         assert (await client.get(path + "/runtime/prepare/" + operation)).json()["status"] == "pending"
         stale = {**prepare, "expected_generation": 2}
         assert (await client.post(path + "/runtime/prepare-install", json=stale)).status_code == 409
-        await confirm_stage(tmp_path, node["node_uuid"], operation, row["image"])
+        await confirm_stage(sessions, node["node_uuid"], operation, row["image"])
         monkeypatch.setattr(routes, "checked_release", AsyncMock(side_effect=AssertionError("catalog after stop")))
         queued = await client.put(path + "/blazecore", json={
             "action": "deploy", "release": selection, "expected_generation": 0,

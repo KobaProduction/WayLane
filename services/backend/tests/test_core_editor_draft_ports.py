@@ -43,9 +43,6 @@ class Writer:
     def __init__(self):
         self.events = []
 
-    async def lock(self):
-        self.events.append("lock")
-
     def name(self, value):
         return value.strip()
 
@@ -99,7 +96,7 @@ def test_empty_new_draft_commits_created_row_without_rewriting():
     result = asyncio.run(save(reader, writer, Draft("new", 1, name=" New ")))
     assert result == {"id": "p", "name": "New", "revision": 1}
     assert reader.loads == ["p"] and reader.projections == ["new"]
-    assert writer.events == ["lock", ("create", "New"), "commit"]
+    assert writer.events == [("create", "New"), "commit"]
 
 
 def test_new_draft_with_content_compiles_once_against_virtual_projection_and_skips_archive():
@@ -110,5 +107,5 @@ def test_new_draft_with_content_compiles_once_against_virtual_projection_and_ski
                                                     preset_binding_changes=changes)))
     assert result == {"id": "p", "revision": 2}
     assert reader.loads == ["p"] and reader.projections == ["new"]
-    assert writer.events == ["lock", ("create", "New"),
+    assert writer.events == [("create", "New"),
                              ("save", "p", doc, "New", True, {"normalized": changes, "retained": []})]

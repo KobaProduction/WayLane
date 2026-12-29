@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
+import { catalogTrafficKey } from '../model/use-catalog-traffic'
 import { patchProductSubscription } from '../api/product-subscriptions'
 import {
   isSubscriptionDraftChanged, safeSubscriptionDetail, subscriptionEditDraft, subscriptionErrorStatus,
@@ -15,6 +16,7 @@ import {
 } from '../model/subscription-edit'
 import { TabsContent } from '@/shared/ui/tabs'
 import { SubscriptionGroupPicker } from './subscription-group-picker'
+import { SubscriptionActivity } from './subscription-last-traffic'
 import { SubscriptionTrafficUsage } from './subscription-traffic-usage'
 import { SubscriptionDeviceUsage, inheritedDeviceLimit } from './subscription-device-usage'
 
@@ -108,17 +110,6 @@ function SubscriptionLimits({ item, state }: { item: Subscription; state?: EditS
   </div>
 }
 
-export function SubscriptionActivity({ item }: { item: Subscription }) {
-  const { t, i18n } = useTranslation()
-  const dates = [[t('subscriptionOperator.trafficAt'), item.last_traffic_at], [t('subscriptionOperator.refreshAt'), item.last_refresh_at]]
-  return <dl className="space-y-1 text-xs tabular-nums">
-    {dates.map(([label, value]) => <div key={label} className="flex flex-wrap gap-x-1">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd>{value ? <time dateTime={value}>{new Date(value).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}</time> : '—'}</dd>
-    </div>)}
-  </dl>
-}
-
 function UsageDetails({ item }: { item: Subscription }) {
   const { admin } = useAdmin()
   const { t } = useTranslation()
@@ -207,11 +198,13 @@ export function SubscriptionDetails({ uuid, close, restoreFocus, renderContent }
   const heading = useRef<HTMLHeadingElement | null>(null)
   const { t } = useTranslation()
   const snapshot = useQuery({
-    queryKey: [...SUBSCRIPTION_QUERY_KEY, 'details', uuid],
+    queryKey: [...catalogTrafficKey, 'details', uuid],
     queryFn: ({ signal }) => readSubscription(uuid, signal), retry: false, gcTime: 0,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
-  const item = snapshot.isSuccess ? snapshot.data : null
+  const status = Number(subscriptionErrorStatus(snapshot.error))
+  const transient = snapshot.isRefetchError && (!status || status >= 500 || status === 408 || status === 429)
+  const item = snapshot.isSuccess || transient ? snapshot.data : null
   const pendingWrite = useIsMutating({ mutationKey: subscriptionEditKey(uuid) }) > 0
   return <Dialog open onOpenChange={open => { if (!open && !pendingWrite) close() }}>
     <DialogContent className="max-h-[90dvh] max-w-[calc(100%-1rem)] overflow-y-auto sm:max-w-[38rem]"
@@ -219,13 +212,19 @@ export function SubscriptionDetails({ uuid, close, restoreFocus, renderContent }
       onCloseAutoFocus={event => { event.preventDefault(); restoreFocus() }}>
       <DialogHeader>
         <DialogTitle ref={heading} tabIndex={-1} className="flex items-center gap-3">
-          {t('subscriptionOperator.detailsTitle')}{item && <SubscriptionStatusBadge item={item} />}
+          {t('subscriptionOperator.detailsTitle')}{snapshot.isSuccess && item && <SubscriptionStatusBadge item={item} />}
         </DialogTitle>
         <DialogDescription className="break-all">{uuid}</DialogDescription>
       </DialogHeader>
       {snapshot.isPending && <p role="status">{t('loading')}</p>}
-      {!snapshot.isPending && !item && <p role="alert">{t('subscriptionOperator.readFailed')}</p>}
-      {item && renderContent(item, pendingWrite)}
+      {snapshot.isError && <div>
+        <p role="alert">{t('subscriptionOperator.readFailed')}</p>
+        {transient && <Button variant="outline" type="button" disabled={snapshot.isFetching}
+          onClick={() => void snapshot.refetch()}>{t('retry')}</Button>}
+      </div>}
+      {item && <div hidden={!snapshot.isSuccess} className="min-w-0">
+        {renderContent(item, pendingWrite)}
+      </div>}
     </DialogContent>
   </Dialog>
 }

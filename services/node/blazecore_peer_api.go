@@ -26,7 +26,14 @@ type peerDirectory struct {
 	Servers    []peerServer `json:"servers"`
 }
 
+type peerLabels struct {
+	Subject string `json:"subject_id,omitempty"`
+	Device  string `json:"device_id,omitempty"`
+	Peer    string `json:"peer_id,omitempty"`
+}
+
 type peerEntry struct {
+	peerLabels
 	Public    string   `json:"public_key"`
 	Addresses []string `json:"allowed_ips"`
 }
@@ -131,7 +138,7 @@ func (target peerTarget) diff(snapshot peerSnapshot) (peerDelta, error) {
 			return delta, errBlazeConflict
 		}
 		found[key] = true
-		ips, wanted := target.want[key]
+		entry, wanted := target.want[key]
 		if !target.owned[key] || target.static[key] {
 			if wanted {
 				return delta, errBlazeConflict
@@ -140,13 +147,13 @@ func (target peerTarget) diff(snapshot peerSnapshot) (peerDelta, error) {
 		}
 		if !wanted {
 			delta.Revoke = append(delta.Revoke, key)
-		} else if !slices.Equal(ips, record.Addresses) || record.PSK || record.Endpoint != nil || record.Keepalive != 0 {
-			delta.Upsert = append(delta.Upsert, peerEntry{key, ips})
+		} else if record.peerLabels != entry.peerLabels || !slices.Equal(entry.Addresses, record.Addresses) || record.PSK || record.Endpoint != nil || record.Keepalive != 0 {
+			delta.Upsert = append(delta.Upsert, entry)
 		}
 	}
-	for key, ips := range target.want {
+	for key, entry := range target.want {
 		if !found[key] {
-			delta.Upsert = append(delta.Upsert, peerEntry{key, ips})
+			delta.Upsert = append(delta.Upsert, entry)
 		}
 	}
 	return delta, nil

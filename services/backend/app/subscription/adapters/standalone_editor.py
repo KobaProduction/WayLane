@@ -1,6 +1,5 @@
 """Narrow SQL/read projection for a standalone subscription's operator editor."""
 
-import re
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -65,8 +64,6 @@ def standalone_version(row: Subscription) -> str:
 
 
 def _group_name_match(db: AsyncSession, term: str):
-    if db.get_bind().dialect.name == "sqlite":
-        return Group.name.regexp_match("(?i)" + re.escape(term))
     return Group.name.icontains(term, autoescape=True)
 
 

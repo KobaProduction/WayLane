@@ -1,4 +1,4 @@
-"""Disposable ASGI/SQLite acceptance for narrow manual Xray subscription synchronization."""
+"""Disposable ASGI/TimescaleDB acceptance for narrow manual Xray subscription synchronization."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -8,11 +8,12 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base, get_db
 from app.db.models import (
     Admin,
+    AdminRole,
     CoreConfig,
     Group,
     ProxyInbound,
@@ -31,6 +32,7 @@ from app.models.admin import AdminDetails
 from app.routers.authentication import get_current
 from app.routers.node_registry import node_registry_router
 from app.xray_admission_projection.adapters import inject_managed_subscriptions
+from tests.database import isolated_engine
 
 CAPABILITY = "xray.managed-subscription-sync.v1"
 GENERATION = 7
@@ -75,8 +77,11 @@ def subscription(admin: Admin, group: Group, **fields) -> Subscription:
 
 
 async def seed_subjects(db, now: datetime) -> tuple[int, UUID, UUID]:
-    own = Admin(username="qa-sync-owner", hashed_password="unused")
-    other = Admin(username="qa-sync-other", hashed_password="unused")
+    role = AdminRole(name="fixture-owner", is_owner=True)
+    db.add(role)
+    await db.flush()
+    own = Admin(role_id=role.id, username="qa-sync-owner", hashed_password="unused")
+    other = Admin(role_id=role.id, username="qa-sync-other", hashed_password="unused")
     managed = Group(name="fixture-target", inbounds=[ProxyInbound(tag="managed-a")])
     other_node = Group(name="fixture-other", inbounds=[ProxyInbound(tag="managed-b")])
     disabled_group = Group(name="fixture-off", is_disabled=True, inbounds=list(managed.inbounds))
@@ -251,7 +256,7 @@ async def assert_current_admission(sessions, sample: Scenario, config: dict) -> 
 
 
 async def test_manual_sync_is_one_confirmed_target_and_preserves_every_other_scope(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'manual-subscription-sync.db'}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

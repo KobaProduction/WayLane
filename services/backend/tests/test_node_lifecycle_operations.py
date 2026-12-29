@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import node_agent_operations, node_agent_registrations, node_agent_registry_settings
@@ -29,6 +29,7 @@ from app.routers.node_registry import (
     require_node_operation_permission,
     trigger_node_lifecycle_operation,
 )
+from tests.database import isolated_engine
 
 IMAGE = "ghcr.io/kobaproduction/waylane-node@sha256:" + "a" * 64
 
@@ -41,7 +42,7 @@ def test_node_operator_release_and_rollback_status_over_binary_wss(tmp_path, mon
         from cryptography.fernet import Fernet
         monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/operation.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -114,7 +115,7 @@ def test_node_operator_release_and_rollback_status_over_binary_wss(tmp_path, mon
 
 def test_manual_wss_reconnect_requires_new_authenticated_hello(tmp_path, monkeypatch):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/reconnect.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -170,7 +171,7 @@ def test_operator_input_rejects_mutable_images_and_untrusted_errors():
 def test_stale_release_expiration_unblocks_explicit_operator_retry(tmp_path):
     from datetime import timedelta
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/stale-operation.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -209,7 +210,7 @@ def test_node_scoped_registry_crud_and_encrypted_credentials(tmp_path, monkeypat
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/node-registry-settings.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)

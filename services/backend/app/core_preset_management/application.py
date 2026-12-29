@@ -46,14 +46,12 @@ class CorePresetBindings:
         self.store = store
 
     async def bind(self, request: BindingRequest) -> PublicBinding:
-        await self.store.begin()
         core, kind = await self._prepare(request)
         binding_id = await self._write_binding(kind, request)
         await self.store.refresh_core()
         return PublicBinding(binding_id, core.id, request.preset_id, request.inbound_tag, kind)
 
     async def preview(self, request: BindingRequest) -> dict:
-        await self.store.begin()
         try:
             core, kind = await self._prepare(request)
             return {"core_id": core.id, "preset_id": request.preset_id, "inbound_tag": request.inbound_tag,
@@ -86,7 +84,6 @@ class CorePresetBindings:
         return binding_id
 
     async def make_reality_manual(self, core_id: int, inbound_tag: str) -> ManualBinding:
-        await self.store.begin()
         core = await self.store.lock_core_target(core_id)
         await ensure_preset_change_is_unassigned(self.store, [core_id])
         binding = await self.store.lookup_binding(core_id, "reality", inbound_tag)
@@ -131,7 +128,6 @@ class CorePresetCatalog:
         return RenamedPreset(preset_id, name, expected_revision + 1)
 
     async def replace(self, preset_id: str, name: str, kind: str, expected_revision: int | None) -> ReplacedPreset:
-        await self.store.begin()
         current = await self.store.lock_revision(preset_id)
         if current is None:
             raise PresetNotFound("Core preset not found")
@@ -172,7 +168,6 @@ class CorePresetCatalog:
         return affected
 
     async def delete(self, preset_id: str) -> None:
-        await self.store.begin()
         if await self.store.lock_revision(preset_id) is None:
             raise PresetNotFound("Core preset not found")
         if await self.store.has_reference(preset_id):

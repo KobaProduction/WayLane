@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { hasPermission, isOwner, useAdmin } from '@/entities/administrator'
 import { getErrorStatus } from '@/shared/lib/error-utils'
-import { archiveAnalyticsApi, analyticsRange, DAY_MS, type ArchiveCatalog, type ArchiveHistory, type ArchiveMatrix } from '@/entities/usage-analytics'
+import { archiveAnalyticsApi, analyticsRange, localInput, localMidnight, type ArchiveCatalog, type ArchiveHistory, type ArchiveMatrix } from '@/entities/usage-analytics'
 import { nodeTelemetryQueryKey, readNodeTelemetry } from '@/entities/node'
-import { asDate, loadSettings, palette, type Direction } from './analytics-view'
+import { loadSettings, palette, type Direction } from './analytics-view'
 import { EMPTY_SERIES, fetchAnalyticsTab, isArchiveTab } from './analytics-requests'
 import type { ArchiveSection } from './statistics-sections'
 
@@ -16,8 +16,8 @@ const noMatrix: ArchiveMatrix = { rows: [], truncated: false, direction_availabl
 
 function useArchiveDates() {
   const [span, setSpan] = useState('30')
-  const [from, setFrom] = useState(() => asDate(new Date(Date.now() - 29 * DAY_MS)))
-  const [to, setTo] = useState(() => asDate(new Date()))
+  const [from, setFrom] = useState(() => localInput(localMidnight(Date.now(), -29)).slice(0, 10))
+  const [to, setTo] = useState(() => localInput(Date.now()).slice(0, 10))
   const [period, setPeriod] = useState<'hour' | 'day'>('day')
   return { span, setSpan, from, setFrom, to, setTo, period, setPeriod }
 }
@@ -42,7 +42,7 @@ function analyticsColor(id: number | string, colors: ReturnType<typeof loadSetti
   return colors[String(id)] || palette[seed % palette.length]
 }
 
-function useAnalyticsPreferences(editable: boolean) {
+export function useAnalyticsPreferences(editable: boolean) {
   const [showExcluded, setShowExcluded] = useState(false)
   const [settings, setSettings] = useState(loadSettings)
   const colorOf = useCallback((id: number | string) => analyticsColor(id, settings.colors), [settings.colors])

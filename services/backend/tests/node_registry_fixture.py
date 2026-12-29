@@ -5,16 +5,23 @@ from types import SimpleNamespace
 
 import httpx
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base, get_db
 from app.routers.authentication import get_current
 from app.routers.node_registry import node_control_router, node_registry_router
+from tests.database import isolated_engine
 
 
 @asynccontextmanager
 async def node_http(tmp_path, *, extra_routers=(), actor=None):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'node-http.db'}")
+    async with node_http_with_sessions(extra_routers=extra_routers, actor=actor) as (client, _):
+        yield client
+
+
+@asynccontextmanager
+async def node_http_with_sessions(*, extra_routers=(), actor=None):
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
     app.include_router(node_registry_router)
@@ -32,6 +39,6 @@ async def node_http(tmp_path, *, extra_routers=(), actor=None):
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
-            yield client
+            yield client, sessions
     finally:
         await engine.dispose()

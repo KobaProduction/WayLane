@@ -38,7 +38,7 @@ class BlazeControl:
     async def get_access(self, node: str):
         row = await self.state.group(node)
         return {"group_id": row["group_id"] if row else None, "generation": row["generation"] if row else None,
-                "experimental": True, "billing": await self.state.billing()}
+                "experimental": True}
 
     async def set_access(self, node: str, generation: int, group_id: int | None):
         if not await self.state.lock_running(node, generation):
@@ -48,5 +48,4 @@ class BlazeControl:
         await self.state.replace_group(node, generation, group_id)
         await self.state.invalidate_billing(node)
         await self.state.commit()
-        return {"group_id": group_id, "generation": generation, "experimental": True,
-                "billing": await self.state.billing()}
+        return {"group_id": group_id, "generation": generation, "experimental": True}

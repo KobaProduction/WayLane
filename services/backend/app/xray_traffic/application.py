@@ -11,7 +11,6 @@ from app.xray_traffic.ports import TrafficStore
 
 @dataclass
 class Report:
-    billing: bool
     managed: bool
     updated: int = 0
     ignored: int = 0
@@ -55,14 +54,14 @@ async def record_traffic(
     store: TrafficStore, epoch: datetime, samples: tuple[Sample, ...], clock: Callable[[], datetime],
 ) -> Report:
     subscriptions = tuple(sample.subscription for sample in samples)
-    billing, managed = await store.lock_reporting_scope(subscriptions)
+    managed = await store.lock_reporting_scope(subscriptions)
     if not managed:
-        return Report(billing=False, managed=False, ignored=len(samples))
+        return Report(managed=False, ignored=len(samples))
     known = await store.known_subscriptions(subscriptions)
     cursors = await store.lock_cursors(subscriptions)
     now = clock()
-    eligible = await store.billing_subscriptions(subscriptions, now) if billing else set()
-    report = Report(billing, managed)
+    eligible = await store.billing_subscriptions(subscriptions, now)
+    report = Report(managed)
     await _apply_known_samples(store, report, samples, epoch, now, known, cursors, eligible)
     if report.reconcile:
         await store.request_reconcile()

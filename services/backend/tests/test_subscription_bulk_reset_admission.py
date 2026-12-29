@@ -10,11 +10,10 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import func, insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.crud import subscription as crud
-from app.db.crud.settings import write_traffic_accounting
 from app.db.models import (
     Admin,
     AdminRole,
@@ -31,20 +30,19 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.db.subscription_reconcile import subscription_reconcile_state
-from app.models.settings import TrafficAccountingSettings
 from app.routers import subscriptions
 from app.subscription.adapters import selected_accounts
 from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.application.public_batch import SubscriptionBatchAction
 from app.xray_traffic.adapters import XrayTrafficSample, XrayTrafficSnapshot, record_xray_traffic
+from tests.database import isolated_engine
 
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'bulk-reset.db').as_posix()}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
-            await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
             await conn.run_sync(Base.metadata.create_all)
         yield async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
     finally:
@@ -92,7 +90,6 @@ async def _seed(sessions):
             node_uuid=node, inbound_tag=inbound.tag, created_at=now,
         ))
         await db.commit()
-        await write_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
     return node, billing, limited, hidden, owner_id, peer_id
 
 
@@ -207,12 +204,12 @@ async def _assert_scope_transfer_and_affect_failure_are_atomic(sessions, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_sqlite_bulk_reset_and_billing_preserve_bytes(sessions, monkeypatch):
+async def test_timescale_bulk_reset_and_billing_preserve_bytes(sessions, monkeypatch):
     await _assert_billing_and_selected_reset_are_ordered(sessions, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_sqlite_bulk_reset_revalidates_scoped_selection(sessions, monkeypatch):
+async def test_timescale_bulk_reset_revalidates_scoped_selection(sessions, monkeypatch):
     await _assert_scope_transfer_and_affect_failure_are_atomic(sessions, monkeypatch)
 
 

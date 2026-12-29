@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.archive import ARCHIVE_LAUNCHER, encode_archive_config
 from app.blazecore_control.domain.release import (
@@ -40,6 +40,7 @@ from app.db.models import (
     node_agent_registrations as registrations,
 )
 from app.routers.node_blazecore_replacement_http import _view, router
+from tests.database import isolated_engine
 
 ARTIFACT = Artifact(PROVIDER, "gh:42", "v0.33", "0.33", "b" * 40, 31, "blazecore-linux-amd64.tar.gz", 1024,
                     "sha256:" + "c" * 64, ARCHIVE_LAUNCHER)
@@ -274,7 +275,7 @@ async def _competing_prepares(engine):
 
 @pytest.mark.asyncio
 async def test_saved_archive_is_exact_recurrent_baseline_and_launch_is_not_queued(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'recurrent.db'}")
+    engine = isolated_engine()
     try:
         sessions, node = await _seeded_db(engine)
         async with sessions() as db:
@@ -302,8 +303,8 @@ async def test_saved_archive_is_exact_recurrent_baseline_and_launch_is_not_queue
 
 
 @pytest.mark.asyncio
-async def test_sqlite_single_prepare_does_not_change_serving_generation(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'replacement.db'}")
+async def test_timescale_single_prepare_does_not_change_serving_generation(tmp_path):
+    engine = isolated_engine()
     try:
         await _competing_prepares(engine)
     finally:

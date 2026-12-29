@@ -52,6 +52,18 @@ jobs:
     defaults:
       run:
         working-directory: services/backend
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.3-pg17@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764
+        env:
+          POSTGRES_USER: waylane_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: waylane_ci
+        ports:
+          - "127.0.0.1::5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U waylane_ci -d waylane_ci"
+          --health-interval 2s --health-timeout 2s --health-retries 30
     env:
       TEST_FROM: local
       NATS_ENABLED: "false"
@@ -66,8 +78,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Run required offline tests
         env:
-          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-${{ matrix.shard }}.sqlite
-          SQLALCHEMY_DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-${{ matrix.shard }}.sqlite
+          WAYLANE_TEST_POSTGRES_DSN: postgresql+asyncpg://waylane_ci:disposable-ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/waylane_ci
         run: >-
           uv run --frozen --group dev python scripts/run_backend_tests.py
           --shard-index ${{ matrix.shard }} --shard-count 4
@@ -79,7 +90,7 @@ jobs:
         working-directory: services/backend
     services:
       postgres:
-        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        image: timescale/timescaledb:2.32.3-pg17@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764
         env:
           POSTGRES_USER: waylane_ci
           POSTGRES_PASSWORD: disposable-ci-only
@@ -87,7 +98,7 @@ jobs:
         ports:
           - "127.0.0.1::5432"
         options: >-
-          --health-cmd "pg_isready -U waylane_ci -d waylane_ci"
+          --health-cmd "pg_isready -h 127.0.0.1 -U waylane_ci -d waylane_ci"
           --health-interval 2s --health-timeout 2s --health-retries 30
     env:
       TEST_FROM: local
@@ -103,8 +114,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Run required two-session PostgreSQL tests
         env:
-          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-pg.sqlite
-          SQLALCHEMY_DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-pg.sqlite
           WAYLANE_TEST_POSTGRES_DSN: postgresql+asyncpg://waylane_ci:disposable-ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/waylane_ci
         run: uv run --frozen --group dev python scripts/run_backend_tests.py --postgres
   image:

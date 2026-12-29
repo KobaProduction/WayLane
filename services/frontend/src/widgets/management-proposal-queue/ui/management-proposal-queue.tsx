@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useAdmin } from '@/entities/administrator'
 import { Button } from '@/shared/ui/button'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { listProposals, useReviewCapability, type ProposalCapacity } from '@/entities/management-proposal'
 import { ProposalCard } from '@/features/review-management-proposal'
 
@@ -16,7 +17,7 @@ function CapacityDetails({ capacity }: { capacity: ProposalCapacity[] }) {
     <p className="text-muted-foreground">{t('managementReview.capacityNote', { actorLimit: first.actor_retained_limit })}</p>
     <ul className="space-y-1">
       {capacity.map(row => <li key={row.config_id} className="break-all">
-        <code>{row.config_id}</code>{' '}{t('managementReview.capacityCounts', {
+        <CompactIdentifier value={row.config_id} />{' '}{t('managementReview.capacityCounts', {
           active: row.active, activeLimit: row.active_limit, retained: row.retained, retainedLimit: row.retained_limit,
         })}
       </li>)}

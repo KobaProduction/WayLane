@@ -18,9 +18,9 @@ BASELINE = {
 }
 
 
-def decision(receipt=CURRENT, *, previous=BASELINE, up="12", down="34", billing=True, revision=5,
+def decision(receipt=CURRENT, *, previous=BASELINE, up="12", down="34", revision=5,
              credential="synthetic-digest"):
-    return decide_sample(previous, receipt, NOW, up, down, billing_enabled=billing,
+    return decide_sample(previous, receipt, NOW, up, down,
                          active_profile_revision=revision, admitted_credential_digest=credential)
 
 
@@ -60,7 +60,7 @@ def test_confirmed_lease_and_positive_delta_require_existing_billing_baseline():
 
 
 @pytest.mark.parametrize("changes", [
-    {"billing": False}, {"revision": 6}, {"credential": "rotated-digest"}, {"credential": None},
+    {"revision": 6}, {"credential": "rotated-digest"}, {"credential": None},
 ])
 def test_technical_lease_observation_stays_separate_from_billing_gate(changes):
     result = decision(**changes)

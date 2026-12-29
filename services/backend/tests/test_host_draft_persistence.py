@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.host_catalog.adapters import SqlHostEditing, draft_from_input, read_host
@@ -13,11 +13,12 @@ from app.host_catalog.application import HostEditing
 from app.host_catalog.domain import HostEditRejected
 from app.host_catalog.ports import HostWriteEffects
 from app.models.host import CreateHost
+from tests.database import isolated_engine
 
 
 @pytest_asyncio.fixture
 async def host_sessions(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'host-draft.db'}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

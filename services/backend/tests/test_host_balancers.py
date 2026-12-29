@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.host_balancer import host_balancers
@@ -18,6 +18,7 @@ from app.routers.host_balancer import BalancerInput
 from app.subscription.adapters.render_config import read_active_balancers, read_hosts
 from app.subscription.adapters.renderers import share
 from app.subscription.adapters.renderers.xray import XrayConfiguration
+from tests.database import isolated_engine
 
 
 def make_inbound(remark: str, address: str) -> SubscriptionInboundData:
@@ -81,7 +82,7 @@ def test_balancer_rejects_invalid_inputs(invalid):
 
 
 def test_xray_subscriptions_include_authorized_balancer_and_hide_individual_hosts(monkeypatch, tmp_path):
-    db = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "balancer.db"))
+    db = isolated_engine()
     sessions = async_sessionmaker(db, expire_on_commit=False)
     hosts = {1: make_inbound("One", "one.example"), 2: make_inbound("Two", "two.example")}
     for host in hosts.values():
@@ -144,7 +145,7 @@ def test_balancer_crud_and_member_existence_validation(tmp_path):
     )
 
     async def exercise():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "crud.db"))
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -207,7 +208,7 @@ def test_xray_balancer_routes_before_catchall_but_after_specific_rules(monkeypat
 
 
 def test_xray_balancer_does_not_hide_members_when_it_cannot_build(monkeypatch, tmp_path):
-    db = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "invalid-members.db"))
+    db = isolated_engine()
     sessions = async_sessionmaker(db, expire_on_commit=False)
     hosts = {1: make_inbound("One", "one.example"), 2: make_inbound("Two", "two.example")}
 

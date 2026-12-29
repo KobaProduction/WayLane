@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { assignmentError, isUnresolvedAssignment, planModes, type AssignmentPlan } from '../model/assignment-receipt'
 import { ChangeInventory } from './change-inventory'
 
@@ -40,13 +41,13 @@ export function AssignmentPlanCard({ item, busy, statusCheck, onCheck }: Props) 
       </span>}
     </div>
     <div className="break-words text-xs text-muted-foreground">
-      <bdi>{target.node_uuid.slice(0, 8)}</bdi> · {tr('planGeneration')} {target.generation}
+      <CompactIdentifier value={target.node_uuid} /> · {tr('planGeneration')} {target.generation}
       {' · '}{tr('planProfile')} v{target.profile_revision}
-      {plan.epoch && plan.native_generation && <> · {tr('checkedRuntime')} <bdi dir="ltr">{plan.epoch.slice(0, 8)} / {plan.native_generation}</bdi></>}
+      {plan.epoch && plan.native_generation && <> · {tr('checkedRuntime')} <bdi dir="ltr"><CompactIdentifier value={plan.epoch} /> / {plan.native_generation}</bdi></>}
     </div>
     <PlanStatus item={item} mode={mode} busy={busy} tr={tr} />
     {item.appliedRuntime && <p className="text-xs text-muted-foreground">
-      {tr('confirmedRuntime')} <bdi dir="ltr">{item.appliedRuntime.epoch.slice(0, 8)} / {item.appliedRuntime.generation}</bdi>
+      {tr('confirmedRuntime')} <bdi dir="ltr"><CompactIdentifier value={item.appliedRuntime.epoch} /> / {item.appliedRuntime.generation}</bdi>
     </p>}
     {isUnresolvedAssignment(item) && <Button
       type="button" variant="outline" size="sm" disabled={busy || statusCheck !== null}

@@ -92,6 +92,7 @@ export interface CoreEditorDataTableProps<TData> {
   /** Toast (and guard) when remove would violate {@link minRowCount}. */
   minRowCountMessage?: string
   enableSelection?: boolean
+  canSelectRow?: (row: TData) => boolean
   bulkDeleteTitle?: string
   bulkDeleteDescription?: string
   emptyLabel?: string
@@ -371,7 +372,7 @@ function EditorTableViews<TData>({ props, projection, columns, selection, viewMo
   const empty = hasSearch && props.data.length > 0 ? t('noSearchResults', { defaultValue: 'No results match your search.' }) : emptyLabel
   const emptyState = <div className="text-muted-foreground rounded-md border px-4 py-10 text-center text-sm">{empty}</div>
   const common = {
-    data: displayData,
+    data: displayData, isRowSelectable: props.canSelectRow,
     getRowId: (item: TData) => {
       const index = displayData.indexOf(item)
       return index < 0 ? String(index) : resolveKey(item, originalIndices[index])

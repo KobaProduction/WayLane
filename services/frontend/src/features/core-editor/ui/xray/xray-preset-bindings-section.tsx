@@ -3,6 +3,8 @@ import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
+import { compactIdentifier } from '@/shared/lib/compact-identifier'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { Button } from '@/shared/ui/button'
 import { CoreEditorSelect } from '../shared/core-editor-select'
 import { PresetSelect } from '../shared/preset-select'
@@ -194,14 +196,14 @@ function BindingSelection({ model }: { model: BindContext }) {
       </div>
       {!presets.length && <p role="status" className="text-sm text-muted-foreground">{t('coreEditor.presets.noPresets')}</p>}
       {!compatible.length && <p role="status" className="text-sm text-muted-foreground">{t('coreEditor.presets.noTargets')}</p>}
-      {currentBinding && <p className="text-sm text-muted-foreground">{t('coreEditor.presets.currentBinding', { name: boundPreset?.name ?? currentBinding.preset_id })}</p>}
+      {currentBinding && <p title={currentBinding.preset_id} className="text-sm text-muted-foreground">{t('coreEditor.presets.currentBinding', { name: boundPreset?.name ?? compactIdentifier(currentBinding.preset_id) })}</p>}
       {portableBlocker && <p role="status" className="text-sm text-muted-foreground">{t(`nodes.presets.blocks.${portableBlocker}`)}</p>}
       {canUpdate && <Button type="button" disabled={!canBind} onClick={() => setConfirm(true)}>{tx('bindingButton')}</Button>}
       {!!view.bindings.length && <div className="space-y-2 border-t pt-3">
         <h3 className="text-sm font-semibold">{t('coreEditor.presets.attached')}</h3>
         {view.bindings.map(binding => <div key={binding.id} className="flex flex-wrap justify-between gap-2 rounded-md border px-3 py-2 text-sm">
           <span className="break-words">{binding.kind.toUpperCase()} · {binding.inbound_tag === '__routing__' ? tx('routing') : binding.inbound_tag}</span>
-          <span className="break-words text-muted-foreground">{view.presets.find(item => item.id === binding.preset_id)?.name ?? binding.preset_id}</span>
+          <span className="break-words text-muted-foreground">{view.presets.find(item => item.id === binding.preset_id)?.name ?? <CompactIdentifier value={binding.preset_id} />}</span>
         </div>)}
       </div>}
   </>

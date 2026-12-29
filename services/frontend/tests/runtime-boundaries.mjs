@@ -258,7 +258,6 @@ async function competingBlazeWriters() {
 
 async function savedSettingsWithUnconfirmedRefresh() {
   const draft = { default_method: 'aes-256-gcm', on_hold_timeout_action: 'activate',
-    xray_usage_billing_enabled: true, blazecore_usage_billing_enabled: true,
     custom_variables: [{ key: 'SYNTHETIC_GUARD', value: 'retained' }] }
   const settings = { draft, reads: 0, writes: [] }
   const { page, reads } = await fixture(owner, { settings })
@@ -272,7 +271,6 @@ async function savedSettingsWithUnconfirmedRefresh() {
   assert.ok(settings.reads >= 2)
   assert.deepEqual(settings.writes, [{ general: { on_hold_timeout_action: 'disable' } }])
   assert.equal(draft.default_method, 'aes-256-gcm')
-  assert.ok(draft.xray_usage_billing_enabled && draft.blazecore_usage_billing_enabled)
   assert.equal(draft.custom_variables[0].value, 'retained')
   assert.ok(!reads.has('/api/settings'), 'General settings must not depend on the full settings endpoint')
   await page.close()

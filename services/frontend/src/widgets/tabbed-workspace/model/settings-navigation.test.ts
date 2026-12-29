@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { settingsNavigation } from './settings-navigation'
 
 test('the default path and visible settings tabs follow independent permissions', () => {
-  const restricted = settingsNavigation('/settings/traffic-accounting', false, false)
+  const restricted = settingsNavigation('/settings/cleanup', false, false)
   assert.deepEqual(restricted.tabs.map(tab => tab.id), ['theme'])
   assert.equal(restricted.activeTab, 'theme')
   const generalOnly = settingsNavigation('/settings', false, true)
@@ -23,7 +23,7 @@ test('TLS editors can open issuance settings without access to site settings', (
 
 test('route parameters map to the active form even with a trailing slash', () => {
   const { tabs } = settingsNavigation('/settings', true, true)
-  assert.deepEqual(tabs.map(tab => tab.id), ['general', 'trafficAccounting', 'cleanup', 'theme'])
+  assert.deepEqual(tabs.map(tab => tab.id), ['general', 'cleanup', 'theme'])
   for (const tab of tabs) {
     assert.equal(settingsNavigation(tab.url, true, true).activeTab, tab.id)
     assert.equal(settingsNavigation(tab.url + '/', true, true).activeTab, tab.id)

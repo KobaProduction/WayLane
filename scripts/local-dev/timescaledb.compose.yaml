@@ -1,0 +1,38 @@
+services:
+  database:
+    image: timescale/timescaledb:2.32.3-pg17@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: waylane_local
+      POSTGRES_DB: waylane_local
+      POSTGRES_PASSWORD: ${WAYLANE_LOCAL_DB_PASSWORD:?}
+      TIMESCALEDB_TELEMETRY: "off"
+      NO_TS_TUNE: "true"
+    ports:
+      - "127.0.0.1::5432"
+    volumes:
+      - ../../.runtime/local-dev/timescaledb/data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "waylane_local", "-d", "waylane_local"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  testdb:
+    profiles: ["test"]
+    image: timescale/timescaledb:2.32.3-pg17@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764
+    restart: "no"
+    environment:
+      POSTGRES_USER: waylane_ci
+      POSTGRES_DB: waylane_ci
+      POSTGRES_PASSWORD: ${WAYLANE_TEST_DB_PASSWORD:-unused}
+      TIMESCALEDB_TELEMETRY: "off"
+      NO_TS_TUNE: "true"
+    ports:
+      - "127.0.0.1::5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "waylane_ci", "-d", "waylane_ci"]
+      interval: 2s
+      timeout: 3s
+      retries: 45

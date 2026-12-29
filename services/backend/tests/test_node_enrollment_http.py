@@ -1,4 +1,4 @@
-"""Exercise the discovery admin and node entry points against disposable local SQLite."""
+"""Exercise the discovery admin and node entry points against disposable local TimescaleDB."""
 
 import asyncio
 import secrets

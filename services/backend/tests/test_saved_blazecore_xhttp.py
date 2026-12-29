@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_apply.adapters import BackendProfiles
 from app.blazecore_apply.domain import ApplyConflict
@@ -34,6 +34,7 @@ from app.routers.saved_core_configs import (
     UpdateManagedXhttpInput,
 )
 from app.tls_material.adapters.vault import encrypt_private_key
+from tests.database import isolated_engine
 
 
 def test_managed_xhttp_is_private_and_validates_node_contract():
@@ -142,7 +143,7 @@ def test_saved_managed_xhttp_cas_and_preserved_publications(tmp_path, monkeypatc
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'xhttp.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

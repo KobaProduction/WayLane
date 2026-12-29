@@ -472,14 +472,14 @@ class NativeEntryReplaceInput(BaseModel):
 class NativeRouteLinkInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
-    mode: Literal["direct", "group"]
+    mode: Literal["block", "direct", "group"]
     group_name: str | None = Field(default=None, max_length=128)
 
 
 class EditorRoutingLinkInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
-    mode: Literal["direct", "group"]
+    mode: Literal["block", "direct", "group"]
     group_name: str | None = Field(default=None, max_length=128)
 
 

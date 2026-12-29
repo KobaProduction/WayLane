@@ -3,9 +3,8 @@
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_registrations as nodes, node_discovery_invitations as invites
-from app.db.node_machine_metrics import read_machine_metrics, stored_machine_metrics
+from app.db.node_machine_metrics import registration_observation, stored_machine_metrics
 from app.nats.node_presence import registration_changed
 
 from .domain import Invitation, RegisteredNode, RegistrationCollision
@@ -28,9 +27,7 @@ class SQLRegistry:
             invites.c.expires_at, invites.c.revoked, invites.c.auto_approve).order_by(invites.c.id.desc()))).mappings()
         return [dict(row) for row in rows]
 
-    async def patch_invite(self, invitation_id, changes, *, lock):
-        if lock:
-            await begin_immediate_if_sqlite(self.db)
+    async def patch_invite(self, invitation_id, changes):
         values = dict(changes)
         if "enabled" in values:
             values["revoked"] = "0" if values.pop("enabled") else "1"
@@ -40,7 +37,6 @@ class SQLRegistry:
         return bool(result.rowcount)
 
     async def lock_invite(self, token_hash):
-        await begin_immediate_if_sqlite(self.db)
         row = (await self.db.execute(select(invites.c.id, invites.c.revoked, invites.c.expires_at,
             invites.c.auto_approve).where(invites.c.token_hash == token_hash).with_for_update())).mappings().one_or_none()
         if row is not None:
@@ -88,7 +84,6 @@ class SQLRegistry:
             raise RegistrationCollision("Registration collision") from exc
 
     async def lock_status(self, node):
-        await begin_immediate_if_sqlite(self.db)
         return (await self.db.execute(select(nodes.c.status).where(nodes.c.node_uuid == node))).scalar_one_or_none()
 
     async def write_status(self, node, status):
@@ -107,21 +102,17 @@ class SQLRegistry:
                   "reported_ipv4", "reported_ipv6", "capabilities", "machine_metrics", "invitation_id")
         return select(*(nodes.c[name] for name in fields))
 
-    @staticmethod
-    def _node_view(row):
-        return dict(row, machine_metrics=read_machine_metrics(row["machine_metrics"])[0])
-
     async def list_nodes(self, identities: set[str] | None = None):
         query = self._public_nodes().order_by(nodes.c.created_at.desc())
         if identities is not None:
             query = query.where(nodes.c.node_uuid.in_(identities))
         rows = (await self.db.execute(query)).mappings()
-        return [self._node_view(row) for row in rows]
+        return [registration_observation(row) for row in rows]
 
     async def node(self, node: str):
         query = self._public_nodes().where(nodes.c.node_uuid == node)
         row = (await self.db.execute(query)).mappings().one_or_none()
-        return self._node_view(row) if row is not None else None
+        return registration_observation(row) if row is not None else None
 
     async def commit(self):
         await self.db.commit()

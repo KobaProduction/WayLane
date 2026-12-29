@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { includesCurrentUtcObservationDay, initialRankingFilters, rankingQuery, RANKING_PAGE_SIZE, type RankingExclusions } from './ranking-request'
+import { firstPendingObservation, initialRankingFilters, rankingQuery, RANKING_PAGE_SIZE, type RankingExclusions } from './ranking-request'
 
 const now = Date.parse('2026-03-01T04:35:12Z')
 const defaults = initialRankingFilters(now)
@@ -35,17 +35,38 @@ describe('observed UUID usage requests', () => {
     expect(all.get('all_time')).toBe('true')
     expect(all.has('end')).toBe(false)
   })
-  test('Today starts at UTC midnight, unlike the last 24 rolling hours', () => {
+  test('Today waits for the first observation in a fractional offset zone', () => {
+    const zone = process.env.TZ
+    try {
+      process.env.TZ = 'Asia/Kolkata'
+      const today = { ...defaults, span: 'today' }
+      const midnight = Date.parse('2026-03-19T18:30:00Z')
+      const hidden = { node: [], subscription: [] }
+      expect(firstPendingObservation(today.span, midnight + 600000)).toBe(midnight + 1800000)
+      expect(firstPendingObservation(today.span, midnight + 1800000)).toBeNull()
+      expect(rankingQuery(today, hidden, 0, midnight + 600000)).toBeNull()
+      const query = rankingQuery(today, hidden, 0, midnight + 1800000)
+      expect(new URLSearchParams(query!).get('start')).toBe('2026-03-19T19:00:00.000Z')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+  test('Today uses the browser calendar and passes its zone for day buckets', () => {
     const today = query({ ...defaults, span: 'today', period: 'hour' })
-    expect(today.get('start')).toBe('2026-03-01T00:00:00.000Z')
+    const midnight = new Date(now)
+    midnight.setHours(0, 0, 0, 0)
+    const first = Math.ceil(midnight.getTime() / 3600000) * 3600000
+    expect(today.get('start')).toBe(new Date(first).toISOString())
+    expect(query().get('timezone')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    expect(today.has('timezone')).toBe(false)
     expect(today.get('end')).toBe('2026-03-01T05:00:00.000Z')
     expect(today.get('period')).toBe('hour')
-    expect(includesCurrentUtcObservationDay(today.get('start')!, today.get('end')!, now)).toBe(true)
-    expect(includesCurrentUtcObservationDay('2026-02-28T00:00:00Z', today.get('start')!, now)).toBe(false)
   })
   test('uses half-open exact custom hours; rejects impossible, reversed or excessive ranges', () => {
     const custom = { ...defaults, span: 'custom', start: '2026-01-02T03:00', end: '2026-01-02T04:00' }
-    expect(query(custom).get('end')).toBe('2026-01-02T04:00:00.000Z')
+    const endTime = Date.parse(custom.end)
+    expect(query(custom).get('end')).toBe(new Date(Math.ceil(endTime / 3600000) * 3600000).toISOString())
     for (const end of [custom.start, '', '2026-01-02T04:31', '2029-01-02T04:00']) {
       expect(rankingQuery({ ...custom, end }, { node: [], subscription: [] }, 0, now)).toBeNull()
     }

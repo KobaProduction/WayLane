@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+import timescaledb
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -72,9 +74,13 @@ class LocalLauncherTests(unittest.TestCase):
     def test_credentials_read_explicit_local_owner_file(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
-            (state / "waylane-local.sqlite3").touch()
+            (state / "timescaledb").mkdir()
             fixture = {"username": "waylane_local_admin", "password": "synthetic-only-testing"}
-            credentials = state / "owner-credentials.json"
+            previous = state / "owner-credentials.json"
+            previous.write_text("unrelated previous owner", encoding="utf-8")
+            credentials = state / "timescaledb" / "owner-credentials.json"
+            with patch.object(launcher, "STATE", state), self.assertRaises(launcher.LocalError):
+                launcher.credentials()
             credentials.write_text(json.dumps(fixture), encoding="utf-8")
             credentials.chmod(0o600)
             with patch.object(launcher, "STATE", state):
@@ -87,9 +93,27 @@ class LocalLauncherTests(unittest.TestCase):
                     launcher.credentials()
                 credentials.chmod(0o600)
                 credentials.unlink()
-                credentials.symlink_to(state / "waylane-local.sqlite3")
+                credentials.symlink_to(state / "timescaledb")
                 with self.assertRaises(launcher.LocalError):
                     launcher.credentials()
+
+    def test_project_identity_and_database_ports_are_scoped_to_checkout(self):
+        with patch.object(timescaledb.subprocess, "check_output", return_value="C:/dev/first/scripts/local-dev"):
+            with patch.object(timescaledb, "HERE", Path("/mnt/c/dev/first/scripts/local-dev")):
+                self.assertEqual(timescaledb._project(), "waylane-local-timescaledb")
+            with patch.object(timescaledb, "HERE", Path("/dev/second/scripts/local-dev")):
+                other = timescaledb._project()
+                self.assertNotEqual(other, "waylane-local-timescaledb")
+            with patch.object(timescaledb, "HERE", Path("/dev/third/scripts/local-dev")):
+                self.assertNotEqual(timescaledb._project(), other)
+        with (patch.object(timescaledb, "_compose", return_value="127.0.0.1:49152") as compose,
+              patch.object(timescaledb, "_password", return_value="fixture")):
+            self.assertIn("@127.0.0.1:49152/", timescaledb.local_dsn())
+            compose.assert_called_once_with("port", "database", "5432", capture=True)
+            for unsafe in ("0.0.0.0:55432", "127.0.0.1:80", "127.0.0.1:65536"):
+                compose.return_value = unsafe
+                with self.assertRaises(RuntimeError):
+                    timescaledb.local_dsn()
 
     def test_missing_local_fixture_has_no_default_password_fallback(self) -> None:
         with (tempfile.TemporaryDirectory() as folder,
@@ -183,10 +207,10 @@ class LocalLauncherTests(unittest.TestCase):
         source = SCRIPT.read_text()
         self.assertIn('backend + "/openapi.json", 200, json_type=True, timeout=12', source)
 
-    def test_seed_uses_one_private_sqlite_database_and_local_owner(self) -> None:
+    def test_seed_uses_one_private_timescale_database_and_local_owner(self) -> None:
         source = SCRIPT.with_name("bootstrap.py").read_text()
         self.assertIn('RUNTIME = ROOT / ".runtime/local-dev"', source)
-        self.assertIn('DATABASE = RUNTIME / "waylane-local.sqlite3"', source)
+        self.assertIn('DATABASE = RUNTIME / "timescaledb"', source)
         self.assertIn('username = "waylane_local_admin"', source)
         self.assertIn('"WAYLANE_LOCAL_DEV_BOOTSTRAP"', source)
         self.assertIn("Local Development Owner", source)

@@ -1,5 +1,4 @@
 """Standalone backend image is not required to embed a UI release artifact."""
-from pathlib import Path
 
 from fastapi import FastAPI
 

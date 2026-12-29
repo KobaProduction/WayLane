@@ -1,4 +1,4 @@
-"""Role-scoped group counts and mutation responses on disposable SQLite/PostgreSQL."""
+"""Role-scoped group counts and mutation responses on disposable TimescaleDB."""
 
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, Mock
@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base, get_db
 from app.db.models import Admin, AdminRole, Group, Subscription
@@ -15,6 +15,7 @@ from app.group_catalog import adapters as store
 from app.models.admin import AdminDetails
 from app.routers import group
 from app.routers.authentication import get_current
+from tests.database import isolated_engine
 
 pytestmark = pytest.mark.asyncio
 
@@ -144,8 +145,8 @@ async def exercise_group_scope(engine, monkeypatch) -> None:
         assert_count(result.args[0].model_dump(mode="json"), scope, {"all": 2, "own": 1, "unavailable": 0}[scope])
 
 
-async def test_group_scope_sqlite(tmp_path, monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "group-member-count.db"))
+async def test_group_scope_timescale(tmp_path, monkeypatch):
+    engine = isolated_engine()
     try:
         await exercise_group_scope(engine, monkeypatch)
     finally:

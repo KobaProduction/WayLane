@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Plus, RefreshCw } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { Input } from '@/shared/ui/input'
 import { JsonCodeEditorPanel, CoreEditorDataTable, CoreEditorFormDialog } from '@/features/core-editor'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
@@ -132,7 +133,7 @@ export function ComposablePresetDetails({ selected, canUpdate, canDelete, pendin
       {selected.dependencies.length === 0
         ? <p className="text-xs text-muted-foreground">{tx('noDependencies')}</p>
         : selected.dependencies.map(ref => <div key={`${ref.kind}:${ref.id}`} className="flex items-center gap-2 text-xs">
-          <code className="min-w-0 flex-1 break-all">{ref.kind}: {ref.id}</code>
+          <code className="min-w-0 flex-1 break-all">{ref.kind}: <CompactIdentifier value={ref.id} /></code>
           <CopyButton value={`%preset:${ref.kind}:${ref.id}%`} />
         </div>)}
       <ComposablePresetImpact {...{ impact, impactError, tx, t }} />

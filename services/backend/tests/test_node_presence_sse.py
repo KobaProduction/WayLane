@@ -8,13 +8,14 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.nats import node_presence as bus
 from app.nats.message import MessageTopic
 from app.node_enrollment.adapters import SQLRegistry
 from app.routers import node_presence_http as sse
+from tests.database import isolated_engine
 from tests.node_registry_fixture import node_http
 
 
@@ -25,7 +26,7 @@ def decode(frame, event):
 
 @pytest.mark.asyncio
 async def test_events_follow_commits_expire_and_reconnect(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'presence.db'}", pool_size=1, max_overflow=0)
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -60,12 +61,17 @@ async def exercise_stream(sessions, monkeypatch):
         initial = await anext(feed)
         assert "never_expose" not in initial
         assert not decode(initial, "nodes.snapshot")["observations"][0]["wss_fresh"]
-        await registry.record_heartbeat(node, {"last_seen_at": datetime.now(UTC), "agent_version": "v1"})
+        receipt = datetime.now(UTC)
+        await registry.record_heartbeat(node, {"last_seen_at": receipt, "agent_version": "v1",
+                                               "machine_metrics": {"cpu_percent": 23.5, "load_1": 0.7}})
         assert not next(iter(bus._listeners)).ready.is_set()
         await registry.commit()
         update = decode(await asyncio.wait_for(anext(feed), 2), "nodes.changed")
         assert update["observations"][0]["wss_fresh"]
         assert update["nodes"][0]["node_version"] == "v1"
+        assert datetime.fromisoformat(update["observations"][0]["machine_metrics_received_at"]) == receipt
+        assert update["observations"][0]["cpu_percent"] == 23.5
+        assert "_panel_received_at" not in update["nodes"][0]["machine_metrics"]
         await registry.write_status(node, "revoked")
         await registry.commit()
         assert not decode(await anext(feed), "nodes.changed")["observations"][0]["wss_fresh"]

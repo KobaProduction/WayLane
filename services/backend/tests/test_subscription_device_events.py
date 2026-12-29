@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.crud.hwid import (
@@ -15,12 +15,13 @@ from app.db.crud.hwid import (
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
 from app.device_webhook_delivery.adapters import runtime as device_webhook
+from tests.database import isolated_engine
 from tests.support.owner_webhooks import webhook_owner
 
 
 @pytest.mark.asyncio
 async def test_device_add_update_remove_reset_and_bounded_limit_event(tmp_path, monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "events.db"))
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     triggered: list[str] = []

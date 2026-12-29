@@ -14,6 +14,7 @@ from cryptography.x509.oid import NameOID
 from app.acme_issuance import domain
 from app.acme_issuance.adapters import lego, runtime as acme
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
+from tests.database import isolated_engine
 
 
 def certificate_pair(domains: list[str]) -> tuple[str, str]:
@@ -150,13 +151,13 @@ def test_issued_certificate_covers_requested_san_domains():
 
 
 def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, tmp_path):
-    """Real SQLAlchemy lifecycle (SQLite), fake DNS-01: no CA/DNS network use."""
+    """Real SQLAlchemy lifecycle (TimescaleDB), fake DNS-01: no CA/DNS network use."""
     import asyncio
     import uuid
     from contextlib import asynccontextmanager
 
     from sqlalchemy import insert, select
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.db import Base
     from app.db.acme import acme_dns_accounts, acme_orders
@@ -168,8 +169,7 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
 
     first_cert, first_key = certificate_pair(["example.org"])
     renewed_cert, renewed_key = certificate_pair(["example.org"])
-    dbfile = tmp_path / "acme.sqlite3"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{dbfile}")
+    engine = isolated_engine()
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     @asynccontextmanager
@@ -256,12 +256,12 @@ def test_one_shot_recovery_selects_only_abandoned_and_due_orders(monkeypatch, tm
     from uuid import uuid4
 
     from sqlalchemy import insert
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.db import Base
     from app.db.acme import acme_dns_accounts, acme_orders
 
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'recovery.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     @asynccontextmanager
@@ -313,13 +313,13 @@ def test_stale_acme_worker_cannot_overwrite_newer_issuance(monkeypatch, tmp_path
     from uuid import uuid4
 
     from sqlalchemy import insert, select, update
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.db import Base
     from app.db.acme import acme_dns_accounts, acme_orders
     from app.db.tls import tls_presets
 
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'fencing.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     cert_old, key_old = certificate_pair(["example.org"])
     cert_new, key_new = certificate_pair(["example.org"])

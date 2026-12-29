@@ -32,7 +32,6 @@ from app.core_runtime.adapters.registry import core_manager
 from app.db.core_presets import core_preset_bindings, core_presets
 from app.db.crud.core import (
     CoreRevisionConflict,
-    begin_core_projection_command,
     lock_core_config_for_projection,
     stage_core_config_revision,
 )
@@ -72,8 +71,6 @@ class SqlPresetAssignmentReader:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def begin(self) -> None:
-        await begin_core_projection_command(self.db)
 
     async def has_persisted_assignment(self, core_ids: list[int]) -> bool:
         result = await self.db.execute(

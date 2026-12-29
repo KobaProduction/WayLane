@@ -1,4 +1,4 @@
-"""Forward and rollback migration preserve old append bindings on SQLite."""
+"""Forward and rollback migration preserve old append bindings on TimescaleDB."""
 
 import importlib.util
 from datetime import UTC, datetime
@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+
+from tests.database import isolated_url
 
 
 def test_native_preset_overlay_columns_keep_old_references(tmp_path):
@@ -17,7 +19,7 @@ def test_native_preset_overlay_columns_keep_old_references(tmp_path):
     spec.loader.exec_module(script)
     assert script.revision == "c8d762aa9031" and script.down_revision == "48f90b2e8a61"
 
-    engine = sa.create_engine(f"sqlite:///{tmp_path / 'overlay-migration.db'}")
+    engine = sa.create_engine(isolated_url(sync=True))
     try:
         with engine.begin() as connection:
             source = sa.MetaData()
@@ -30,6 +32,8 @@ def test_native_preset_overlay_columns_keep_old_references(tmp_path):
                 sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
                 sa.CheckConstraint("pinned_revision IS NULL OR pinned_revision >= 1", name="ck_blaze_binding_pinned_revision"))
             source.create_all(connection)
+            connection.execute(source.tables["blazecore_saved_configs"].insert().values(id="a"))
+            connection.execute(source.tables["composable_preset_blocks"].insert().values(id="b"))
             connection.execute(bindings.insert().values(config_id="a", block_id="b", pinned_revision=1,
                                                         created_at=datetime.now(UTC)))
             script.op = Operations(MigrationContext.configure(connection))

@@ -6,7 +6,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.composable_presets.adapters import create_block
 from app.core_configs_catalog.adapters.repository import list_preset_bindings, saved_row
@@ -15,6 +15,7 @@ from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
 from app.routers.saved_core_configs import router
 from tests.core_editor_fixtures import modern_draft
+from tests.database import isolated_engine
 
 _SECRET = "synthetic-binding-password-never-public"
 
@@ -34,7 +35,7 @@ def test_preview_is_read_only_and_attach_rolls_back_atomically(tmp_path, monkeyp
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'binding-http.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         app = FastAPI()
         app.include_router(router)
@@ -78,21 +79,18 @@ def test_preview_is_read_only_and_attach_rolls_back_atomically(tmp_path, monkeyp
                 async with sessions() as db:
                     assert (await saved_row(db, core_id))["revision"] == 1
                     assert await list_preset_bindings(db, core_id) == []
-                    await db.execute(text("""
-                        CREATE TRIGGER reject_attachment BEFORE INSERT ON blazecore_preset_bindings
-                        BEGIN SELECT RAISE(ABORT, 'fixture insert rejected'); END
-                    """))
+                    await db.execute(text("ALTER TABLE blazecore_preset_bindings ADD CONSTRAINT reject_attachment CHECK (false) NOT VALID"))
                     await db.commit()
 
                 actor = owner
                 failed = await http.post(url, json=body)
                 assert failed.status_code == 409
                 assert failed.json()["detail"] == "Preset was already attached or Core was removed"
-                assert _SECRET not in failed.text and "fixture insert rejected" not in failed.text
+                assert _SECRET not in failed.text and "reject_attachment" not in failed.text
                 async with sessions() as db:
                     assert (await saved_row(db, core_id))["revision"] == 1
                     assert await list_preset_bindings(db, core_id) == []
-                    await db.execute(text("DROP TRIGGER reject_attachment"))
+                    await db.execute(text("ALTER TABLE blazecore_preset_bindings DROP CONSTRAINT reject_attachment"))
                     await db.commit()
 
                 attached = await http.post(url, json=body)

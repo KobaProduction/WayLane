@@ -26,6 +26,7 @@ type xrayCoreDriver struct {
 	stateDir  string
 	mu        sync.Mutex
 	releaseMu sync.Mutex
+	latencyMu sync.Mutex
 }
 
 func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnvelope) (coreApplyResult, error) {

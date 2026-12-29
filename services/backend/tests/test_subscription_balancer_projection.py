@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import event
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.host_balancer import host_balancers
@@ -20,12 +20,13 @@ from app.subscription.adapters.renderers import share
 from app.subscription.adapters.renderers.links import StandardLinks
 from app.subscription.adapters.renderers.xray import XrayConfiguration
 from app.subscription.application.xray_balancers import XrayBalancer, select_xray_balancers
+from tests.database import isolated_engine
 from tests.test_host_balancers import make_inbound
 
 
 @pytest_asyncio.fixture
 async def rendering(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'balancers.db').as_posix()}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     hosts = {}
     queries = []

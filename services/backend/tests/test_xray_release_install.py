@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import node_agent_registrations as registrations, node_agent_xray_desired as desired
@@ -17,6 +17,7 @@ from app.xray_release_install.adapters.wire import payload
 from app.xray_release_install.application import Install
 from app.xray_release_install.domain import CAPABILITY, OBSERVE_CAPABILITY, Artifact, Conflict, Report
 from app.xray_resources.adapters import sql_agent_exchange
+from tests.database import isolated_engine
 from tests.tls_config_fixture import tls_config
 
 ARTIFACT = Artifact("ghcr.io/xtls/xray-core@sha256:" + "a" * 64, "26.11.9", "b" * 40)
@@ -87,8 +88,8 @@ async def _exact_install(engine, *, observe_after_deadline=False):
 
 
 @pytest.mark.asyncio
-async def test_sqlite_staged_xray_release_adopts_only_after_active_receipt(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'xray-release.db'}")
+async def test_timescale_staged_xray_release_adopts_only_after_active_receipt(tmp_path):
+    engine = isolated_engine()
     try:
         await _exact_install(engine)
     finally:
@@ -121,7 +122,7 @@ async def _rotate(db, preset):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("after_dispatch", [False, True])
 async def test_certificate_publication_releases_unsent_or_accepts_exact_running_receipt(tmp_path, after_dispatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'xray-tls-race.db'}")
+    engine = isolated_engine()
     try:
         node = await _seed(engine)
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:

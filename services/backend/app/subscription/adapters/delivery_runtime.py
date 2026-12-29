@@ -46,7 +46,7 @@ async def sync_subscription_access(_: object) -> None:
 
 async def nudge_subscription_reconcile() -> None:
     # A bounded, awaited attempt owns its SQL transaction through cleanup. A request
-    # loop may end immediately after the response; do not detach a SQLite writer.
+    # loop may end immediately after the response; do not detach a transaction.
     try:
         await sync_subscription_access(None)
     except Exception as exc:

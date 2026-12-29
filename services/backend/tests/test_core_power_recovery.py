@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_runtime.adapters import node_commands as runtime
 from app.db import Base
@@ -19,6 +19,7 @@ from app.node_subscription_sync.adapters import SqlManualSync, enqueue_managed_s
 from app.node_subscription_sync.application import queue_manual_sync
 from app.node_subscription_sync.domain import MANUAL_SYNC_CAPABILITY, ManualSyncConflict, ManualSyncRequest
 from app.xray_resources.adapters import queue_xray_refresh
+from tests.database import isolated_engine
 from tests.test_node_subscription_manual_scope_http import assert_projected_subjects, configuration, seed_subjects
 
 CAPABILITIES = {
@@ -119,7 +120,7 @@ async def exercise(db, engine):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["xray", "blazecore"])
 async def test_power_recovery(tmp_path, engine):
-    database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'power.db'}")
+    database = isolated_engine()
     try:
         async with database.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -143,7 +144,7 @@ async def test_postgres_power_recovery(postgres_engine, postgres_sessions):
 
 @pytest.mark.asyncio
 async def test_downgrade_cannot_replay_switch_or_timed_out_desired(tmp_path, monkeypatch):
-    database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'downgrade.db'}")
+    database = isolated_engine()
     try:
         async with database.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -171,7 +172,7 @@ async def test_downgrade_cannot_replay_switch_or_timed_out_desired(tmp_path, mon
 
 @pytest.mark.asyncio
 async def test_switch_owns_xray_generation_until_terminal_receipt(tmp_path):
-    database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'switch-sync.db'}")
+    database = isolated_engine()
     try:
         async with database.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -200,7 +201,7 @@ async def test_switch_owns_xray_generation_until_terminal_receipt(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("action", "prior", "after"), [("enable", "disabled", "running"), ("disable", "running", "disabled")])
 async def test_uncertain_power_rechecks_same_attempt_without_restarting(tmp_path, monkeypatch, action, prior, after):
-    database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'uncertain.db'}")
+    database = isolated_engine()
     try:
         async with database.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

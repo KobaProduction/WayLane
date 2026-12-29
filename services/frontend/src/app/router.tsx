@@ -36,7 +36,6 @@ const TlsSettings = lazyWithChunkRecovery(() => import('@/pages/settings-tls'))
 const Settings = lazyWithChunkRecovery(() => import('@/pages/settings'))
 const CleanupSettings = lazyWithChunkRecovery(() => import('@/pages/settings-cleanup'))
 const GeneralSettings = lazyWithChunkRecovery(() => import('@/pages/settings-general'))
-const TrafficAccounting = lazyWithChunkRecovery(() => import('@/pages/settings-traffic-accounting'))
 const SubscriptionAccess = lazyWithChunkRecovery(() => import('@/pages/subscription-access'))
 const WebhookSettings = lazyWithChunkRecovery(() => import('@/pages/settings-webhook'))
 const Statistics = lazyWithChunkRecovery(() => import('@/pages/statistics'))
@@ -205,10 +204,6 @@ export const router = createHashRouter([
           {
             path: '/settings/general',
             element: withRouteSuspense(<GeneralSettings />),
-          },
-          {
-            path: '/settings/traffic-accounting',
-            element: withRouteSuspense(<TrafficAccounting />),
           },
           {
             path: '/settings/cleanup',

@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import node_agent_xray_desired
@@ -22,6 +22,7 @@ from app.routers.node_registry import (
 from app.xray_control.application import XrayAgent
 from app.xray_control.domain import AgentDesired, AgentReport, StateConflict
 from app.xray_control.ports import AgentExchange
+from tests.database import isolated_engine
 
 
 def test_unconfigured_never_hydrates_credentials_or_reads_certificates():
@@ -59,13 +60,13 @@ def test_stale_report_does_not_write_and_keeps_distinct_direct_report_policy():
         exchange.previous_report.return_value = (2, 1)
         with pytest.raises(StateConflict, match="Stale Xray desired generation"):
             await service.report(AgentReport("n", 1, "running", None))
-        assert exchange.mock_calls == [call.lock(), call.previous_report("n")]
+        assert exchange.mock_calls == [call.previous_report("n")]
         exchange.reset_mock()
         report = AgentReport("n", 2, "requires_restart", "not an error")
         exchange.record_and_commit.return_value = True
         assert await service.report(report) == {"accepted": True, "generation": 2}
         assert exchange.mock_calls == [
-            call.lock(), call.previous_report("n"), call.record_and_commit(report, 2, None),
+            call.previous_report("n"), call.record_and_commit(report, 2, None),
         ]
 
     asyncio.run(run())
@@ -73,7 +74,7 @@ def test_stale_report_does_not_write_and_keeps_distinct_direct_report_policy():
 
 def test_direct_helpers_check_credentials_and_preserve_report_sql_contract(tmp_path):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'direct-agent.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         try:
             async with engine.begin() as conn:
@@ -112,7 +113,7 @@ def test_direct_helpers_check_credentials_and_preserve_report_sql_contract(tmp_p
 
 def test_legacy_direct_xray_cannot_read_or_ack_manual_sync(tmp_path):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'direct-manual-sync.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         try:
             async with engine.begin() as conn:

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -60,7 +61,9 @@ function MemberFilter({ page, input }: { page: MemberPage; input: Ref<HTMLInputE
 function MemberRow({ uuid, assign, canChange, review }: MemberAction & { canChange: boolean; review: ReviewMember }) {
   const { t } = useTranslation()
   return <li className="flex flex-wrap items-center justify-between gap-2 py-2">
-    <Link to={'/subscriptions?subscription=' + encodeURIComponent(uuid)} className="break-all font-mono text-xs underline"><bdi>{uuid}</bdi></Link>
+    <CompactIdentifier value={uuid}>{label => (
+        <Link to={'/subscriptions?subscription=' + encodeURIComponent(uuid)} aria-label={uuid} className="text-xs underline">{label}</Link>
+      )}</CompactIdentifier>
     {canChange && <Button type="button" size="sm" variant="outline" onClick={event => review({ uuid, assign }, event.currentTarget)}>
       {t(assign ? 'groupCatalog.assign' : 'groupCatalog.detach')}
     </Button>}

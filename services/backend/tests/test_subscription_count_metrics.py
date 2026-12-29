@@ -4,13 +4,14 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import event
-from sqlalchemy.dialects import mysql, postgresql, sqlite
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.dialects import mysql, postgresql
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.crud.subscription import _build_subscription_count_metrics_query, get_subscriptions_count_metrics
 from app.db.models import Subscription, SubscriptionStatus
+from tests.database import isolated_engine
+from tests.support.admins import seed_admin
 
 STATUSES = [
     SubscriptionStatus.active,
@@ -23,11 +24,7 @@ STATUSES = [
 
 @pytest_asyncio.fixture
 async def seeded_session():
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    engine = isolated_engine()
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     now = datetime.now(UTC)
 
@@ -36,6 +33,8 @@ async def seeded_session():
             await connection.run_sync(Base.metadata.create_all)
 
         async with session_factory() as session:
+            for owner in (101, 202):
+                await seed_admin(session, f"admin-{owner}", admin_id=owner)
             session.add_all(
                 [
                     Subscription(
@@ -145,7 +144,7 @@ async def test_subscription_count_metrics_are_zero_for_unknown_admin(seeded_sess
     assert online == 0
 
 
-@pytest.mark.parametrize("dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect()])
+@pytest.mark.parametrize("dialect", [postgresql.dialect(), mysql.dialect()])
 def test_global_subscription_count_metrics_query_compiles_for_supported_dialects(dialect):
     stmt = _build_subscription_count_metrics_query(STATUSES, datetime(2026, 1, 1, tzinfo=UTC))
 
@@ -156,7 +155,7 @@ def test_global_subscription_count_metrics_query_compiles_for_supported_dialects
     assert sql.count("FROM SUBSCRIPTIONS") == 1
 
 
-@pytest.mark.parametrize("dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect()])
+@pytest.mark.parametrize("dialect", [postgresql.dialect(), mysql.dialect()])
 def test_scoped_subscription_count_metrics_query_compiles_to_indexable_counts(dialect):
     stmt = _build_subscription_count_metrics_query(STATUSES, datetime(2026, 1, 1, tzinfo=UTC), admin_id=1)
 

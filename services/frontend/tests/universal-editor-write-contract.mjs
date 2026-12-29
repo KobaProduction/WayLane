@@ -55,7 +55,7 @@ const archived = {
 const targetRow = {
   node_uuid: target, display_name: 'Synthetic Xray assignment target',
   registration_status: 'approved', runtime_status: 'running', generation: 4, applied_generation: 4,
-  apply_available: true, outbound_tags: ['archive-direct'], latency_supported: false,
+  apply_available: true,
 }
 const emptyNative = { version: 1, inbounds: {}, outbounds: {}, routing: {} }
 const localChange = {

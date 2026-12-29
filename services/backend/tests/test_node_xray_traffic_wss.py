@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import (
@@ -17,6 +17,7 @@ from app.db.models import (
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import create_classic_node, read_node_xray_usage
 from app.xray_traffic.adapters import XrayTrafficSnapshot, record_usage_payload
+from tests.database import isolated_engine
 
 
 def packet(node_uuid: UUID, subscriber: UUID, epoch: datetime, uplink: int, downlink: int):
@@ -28,7 +29,7 @@ def packet(node_uuid: UUID, subscriber: UUID, epoch: datetime, uplink: int, down
 
 def test_authenticated_xray_traffic_idempotency_and_restart_epochs(tmp_path, monkeypatch):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/xray-usage.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -80,7 +81,7 @@ def test_authenticated_xray_traffic_idempotency_and_restart_epochs(tmp_path, mon
 
 def test_decreasing_counters_and_bad_usage_payload_fail_closed(tmp_path, monkeypatch):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/xray-usage-errors.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -138,7 +139,7 @@ def test_xray_traffic_validation_rejects_invalid_uuid_duplicate_and_future_epoch
 
 def test_unmanaged_node_traffic_is_ignored_without_disconnecting_wss(tmp_path, monkeypatch):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/unmanaged-usage.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -170,7 +171,7 @@ def test_unmanaged_node_traffic_is_ignored_without_disconnecting_wss(tmp_path, m
 
 def test_usage_requires_current_session_readonly_capability(tmp_path, monkeypatch):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/usage-capability.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)

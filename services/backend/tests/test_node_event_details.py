@@ -8,7 +8,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_desired as blaze, node_agent_events as events
@@ -18,11 +18,12 @@ from app.node_core_results.domain import CoreResult
 from app.node_enrollment.adapters import SQLRegistry
 from app.node_event_history.adapters import append_node_event
 from app.routers.node_registry import list_node_control_events
+from tests.database import isolated_engine, isolated_url
 
 
 @pytest.mark.asyncio
-async def test_event_details_sqlite(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'events.db'}")
+async def test_event_details_timescale(tmp_path):
+    engine = isolated_engine()
     try:
         await exercise(engine, async_sessionmaker(engine))
     finally:
@@ -69,7 +70,7 @@ async def exercise(engine, sessions):
 
 def test_upgrade_preserves_legacy_events_and_downgrade(tmp_path):
     migration = importlib.import_module("app.db.migrations.versions.51c784d01a96_node_event_reasons")
-    engine = create_engine(f"sqlite:///{tmp_path / 'upgrade.db'}")
+    engine = create_engine(isolated_url(sync=True))
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE node_agent_events (event_uuid TEXT PRIMARY KEY, status TEXT)")
         connection.exec_driver_sql("INSERT INTO node_agent_events VALUES ('legacy','error')")

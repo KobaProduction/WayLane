@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core_preset_management.adapters import SqlCorePresetBindingStore
 from app.core_preset_management.application import CorePresetBindings
@@ -29,6 +29,7 @@ from app.routers.node_xray_resources import editor_core_json, node_facing_editor
 from app.xray_control.adapters import SQLControlState, SQLProfileGuard
 from app.xray_control.application import XrayControl
 from app.xray_control.domain import Deploy
+from tests.database import isolated_engine
 from tests.test_node_editor_core_deploy import local_socks
 
 ROUTING_TAG = "__routing__"
@@ -46,8 +47,8 @@ def vault(monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def sqlite_engine(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'preset-projection.db'}")
+async def timescale_engine(tmp_path):
+    engine = isolated_engine()
     try:
         yield engine
     finally:
@@ -75,8 +76,8 @@ async def _seed(engine: AsyncEngine) -> tuple[async_sessionmaker, int, str, str]
 
 
 @pytest.mark.asyncio
-async def test_binding_and_replacement_use_the_editor_revision_and_history(sqlite_engine):
-    sessions, core_id, preset, _ = await _seed(sqlite_engine)
+async def test_binding_and_replacement_use_the_editor_revision_and_history(timescale_engine):
+    sessions, core_id, preset, _ = await _seed(timescale_engine)
     async with sessions() as db:
         before = await db.get(CoreConfig, core_id)
         original = deepcopy(before.config)
@@ -111,8 +112,8 @@ async def test_binding_and_replacement_use_the_editor_revision_and_history(sqlit
 
 
 @pytest.mark.asyncio
-async def test_insert_conflict_is_http_409_without_another_core_revision(sqlite_engine, monkeypatch):
-    sessions, core_id, preset, _ = await _seed(sqlite_engine)
+async def test_insert_conflict_is_http_409_without_another_core_revision(timescale_engine, monkeypatch):
+    sessions, core_id, preset, _ = await _seed(timescale_engine)
     binding = BindingInput(core_id=core_id, preset_id=preset, inbound_tag=ROUTING_TAG)
     async with sessions() as db:
         await presets_http.bind_preset(binding, db=db, _=None)
@@ -234,8 +235,8 @@ async def _exercise_order(engine: AsyncEngine, *, preset_first: bool) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("preset_first", [True, False])
-async def test_sqlite_preset_and_saved_node_deploy_are_serialized(sqlite_engine, preset_first):
-    await _exercise_order(sqlite_engine, preset_first=preset_first)
+async def test_timescale_preset_and_saved_node_deploy_are_serialized(timescale_engine, preset_first):
+    await _exercise_order(timescale_engine, preset_first=preset_first)
 
 
 @pytest.mark.postgres

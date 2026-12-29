@@ -10,9 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.blazecore_apply.domain import profile_blocks_modern_replacement
 from app.core_catalog_records.domain import assignment_block_reason
 from app.core_configs_catalog.domain import SavedConfigurationError, SavedRevisionConflict
-from app.db.base import begin_immediate_if_sqlite
 from app.db.composable_presets import blazecore_preset_bindings, composable_preset_blocks
-from app.db.editor_history import remember, stage_sqlite_cascade
+from app.db.editor_history import remember
 from app.db.models import (
     blazecore_saved_configs,
     node_agent_blazecore_desired,
@@ -397,8 +396,7 @@ async def _has_assignment(db: AsyncSession, config_id: str) -> bool:
 
 
 async def delete_unassigned(db: AsyncSession, config_id: str, expected_revision: int) -> str:
-    """Serialize deletion with edits and assignments, including SQLite without row locks."""
-    await begin_immediate_if_sqlite(db)
+    """Serialize deletion with edits and assignments."""
     saved = blazecore_saved_configs
     current = (saved.c.id == config_id, saved.c.revision == expected_revision, saved.c.archived_at.is_(None))
     if await db.scalar(select(saved.c.id).where(*current).with_for_update()) is None:
@@ -411,7 +409,6 @@ async def delete_unassigned(db: AsyncSession, config_id: str, expected_revision:
     if removed.rowcount != 1:
         await db.rollback()
         return "changed"
-    await stage_sqlite_cascade(db, blaze_ids=[config_id])
     await db.execute(delete(blazecore_preset_bindings).where(blazecore_preset_bindings.c.config_id == config_id))
     await db.commit()
     return "deleted"

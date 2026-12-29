@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 
+from .routing_rules import blocked_fallback
 from .xray_listeners import xray_listener
 
 _DIRECT = {"protocol": {"type": "direct"}}
@@ -67,7 +68,7 @@ def _route(tag: str, rule: dict, direct: set[str], network: str, *, last: bool) 
 
 def _routes(entry: dict, inbound: dict, direct: set[str]) -> list[dict]:
     network = "tcp" if inbound.get("streamSettings", {}).get("network") == "xhttp" else "tcp,udp"
-    rules = entry.get("rules", [{"conditions": _ANY, "action": "allow"}])
+    rules = entry.get("rules", [blocked_fallback()])
     if inbound["protocol"] == "wireguard" and entry["protocol"].get("traffic") == "raw_ip":
         rules = [{"conditions": _ANY, "action": "allow"}]
     if not isinstance(rules, list) or not rules:

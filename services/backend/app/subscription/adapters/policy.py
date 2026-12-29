@@ -5,7 +5,6 @@ from typing import Any
 from uuid import UUID
 
 from app.db import AsyncSession
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Subscription, SubscriptionStatus
 from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
@@ -31,7 +30,6 @@ class SqlPolicy[View]:
         return self.row
 
     async def lock_and_read(self) -> PolicySnapshot:
-        await begin_immediate_if_sqlite(self.db)
         self.row = row = await self.find(self.db, self.uuid, self.admin, action="update", lock=True)
         return PolicySnapshot(
             row.policy_revision, frozenset(row.group_ids), row.expire, row.data_limit, row.hwid_limit,

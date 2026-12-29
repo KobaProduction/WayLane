@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.database import isolated_url
+
 BACKEND = Path(__file__).resolve().parents[1]
 
 
@@ -21,8 +23,8 @@ def test_split_worker_uses_the_app_plan_once_with_no_panel():
         "OTLP_ENDPOINT": "",
         "OTLP_BEARER_TOKEN": "",
         "UVICORN_WORKERS": "1",
-        "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
-        "SQLALCHEMY_DATABASE_URL": "sqlite+aiosqlite:///:memory:",
+        "DATABASE_URL": isolated_url(),
+        "SQLALCHEMY_DATABASE_URL": isolated_url(),
     }
     # Warm job imports under the backend role before the worker changes it.
     probe = f"import runpy; runpy.run_path({str(Path(__file__).resolve())!r}, run_name='__main__')"

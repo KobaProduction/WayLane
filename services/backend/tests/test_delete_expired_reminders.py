@@ -5,21 +5,17 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import base
 from app.db.models import NotificationReminder, ReminderType, Subscription, SubscriptionStatus
 from app.jobs.send_notifications import delete_expired_reminders
+from tests.database import isolated_engine
 
 
 @pytest.fixture
 async def session_factory(monkeypatch: pytest.MonkeyPatch):
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(base.Base.metadata.create_all)
     factory = async_sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)

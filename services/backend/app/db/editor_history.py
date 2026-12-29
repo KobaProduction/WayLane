@@ -2,7 +2,6 @@
 
 import json
 import os
-from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, insert, select
@@ -10,18 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import core_editor_history as history
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
-
-
-async def stage_sqlite_cascade(
-    db: AsyncSession, *, xray_ids: Sequence[int] = (), blaze_ids: Sequence[str] = (),
-) -> None:
-    """Mirror ON DELETE CASCADE even on SQLite connections without FK enforcement."""
-    if db.bind is None or db.bind.dialect.name != "sqlite":
-        return
-    if xray_ids:
-        await db.execute(delete(history).where(history.c.xray_id.in_(xray_ids)))
-    if blaze_ids:
-        await db.execute(delete(history).where(history.c.blaze_id.in_(blaze_ids)))
 
 
 async def remember(db: AsyncSession, identifier: int | str, revision: int, payload: dict) -> None:

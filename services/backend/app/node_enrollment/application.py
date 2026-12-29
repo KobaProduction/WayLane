@@ -60,22 +60,22 @@ class Registry:
             changes["expires_at"] = expiry(self.clock(), lifetime_hours)
         if not changes:
             raise EmptyInvitationUpdate("No invitation settings supplied")
-        await self._update_invitation(invitation_id, changes, lock=True)
+        await self._update_invitation(invitation_id, changes)
         return {"updated": True}
 
-    async def _update_invitation(self, key, changes, *, lock):
-        if not await self.store.patch_invite(key, changes, lock=lock):
+    async def _update_invitation(self, key, changes):
+        if not await self.store.patch_invite(key, changes):
             raise UnknownInvitation("Unknown invitation")
         await self.store.commit()
 
     async def rotate(self, invitation_id, lifetime_hours):
         raw = self.issue_token()
         expires = expiry(self.clock(), lifetime_hours)
-        await self._update_invitation(invitation_id, {"token_hash": fingerprint(raw), "expires_at": expires}, lock=True)
+        await self._update_invitation(invitation_id, {"token_hash": fingerprint(raw), "expires_at": expires})
         return {"id": invitation_id, "discovery_token": raw, "expires_at": expires}
 
     async def revoke_invite(self, invitation_id):
-        await self._update_invitation(invitation_id, {"enabled": False}, lock=False)
+        await self._update_invitation(invitation_id, {"enabled": False})
         return {"revoked": True}
 
     async def create_classic(self, node: str, raw: str):

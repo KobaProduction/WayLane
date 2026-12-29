@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_catalog_records import adapters
 from app.core_configs_catalog.adapters.document import encode_source
@@ -20,6 +20,7 @@ from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
 from app.routers.saved_core_configs import router
 from app.tls_material.adapters.vault import encrypt_private_key
+from tests.database import isolated_engine
 
 BASE = "/api/core-configurations/blazecore"
 PAGE = BASE + "/catalog-page"
@@ -73,7 +74,7 @@ async def _catalog_http(engine, monkeypatch):
 
 @pytest_asyncio.fixture
 async def catalog_http(monkeypatch, tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'fixture.db'}")
+    engine = isolated_engine()
     try:
         async with _catalog_http(engine, monkeypatch) as fixture:
             yield fixture

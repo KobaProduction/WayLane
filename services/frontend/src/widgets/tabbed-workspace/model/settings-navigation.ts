@@ -1,4 +1,4 @@
-import { Activity, Database, Lock, Palette, Settings as SettingsIcon } from 'lucide-react'
+import { Database, Lock, Palette, Settings as SettingsIcon } from 'lucide-react'
 import { canManageResource, hasPermission } from '@/entities/administrator'
 import type { AdminDetails } from '@/shared/api/generated'
 import type { SettingsSection } from '@/features/update-settings'
@@ -13,7 +13,6 @@ interface Tab {
 
 const allTabs: Tab[] = [
   { id: 'general', label: 'settings.general.title', icon: SettingsIcon, url: '/settings/general' },
-  { id: 'trafficAccounting', label: 'settings.trafficAccounting.title', icon: Activity, url: '/settings/traffic-accounting' },
   { id: 'cleanup', label: 'settings.cleanup.title', icon: Database, url: '/settings/cleanup' },
   { id: 'tls', label: 'nodes.tlsNav', icon: Lock, url: '/settings/tls' },
   { id: 'theme', label: 'theme.title', icon: Palette, url: '/settings/theme' },

@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.domain.editor_controls import edit_reload_grace, editor_controls
@@ -18,6 +18,7 @@ from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
 from app.routers.saved_core_configs import EditorDocumentInput, router
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def change(value):
@@ -58,7 +59,7 @@ def test_api_preview_save_reset_and_stale_refusal(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'controls.db'}")
+        engine = isolated_engine()
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)

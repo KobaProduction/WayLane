@@ -5,13 +5,14 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import change_native_group_policy, public_native_routes
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def native_group_fixture():
@@ -65,7 +66,7 @@ def test_group_policy_fails_closed_for_url_test_and_unnamed_client_chain():
 def test_saved_policy_cas_is_encrypted_and_does_not_assign_nodes(tmp_path, monkeypatch):
     monkeypatch.setenv('WAYLANE_TLS_SECRET_KEY', Fernet.generate_key().decode())
     async def exercise():
-        engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "policy.db"}')
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine,expire_on_commit=False)

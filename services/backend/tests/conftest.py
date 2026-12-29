@@ -1,18 +1,14 @@
 import os
 import socket
 import sys
-import tempfile
 import warnings
 from collections import Counter
 from ipaddress import ip_address
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import dotenv_values
 from pydantic import PydanticDeprecatedSince20
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -21,43 +17,11 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, project_root)
 
-# Each xdist worker gets its own SQLite file. The app engine reads SQLALCHEMY_DATABASE_URL when config is imported
-# below, so the per-worker URL must be set here, for it and for the test helpers' DATABASE_URL alike: with only
-# DATABASE_URL changed, API requests use the shared, unmigrated app database ("no such table: jwt").
-# xdist sets PYTEST_XDIST_WORKER before it imports this module. TEST_FROM and DATABASE_URL are read like the test
-# settings read them (tests/api/__init__.py): the environment first, then .env, names in any case.
-_dotenv = {key.upper(): value for key, value in dotenv_values(".env").items() if value is not None}
+from tests.database import _disposable_postgres_url, isolated_url
 
-
-def _test_setting(name: str, default: str) -> str:
-    environ = {key.upper(): value for key, value in os.environ.items()}
-    return environ.get(name, _dotenv.get(name, default))
-
-
-_xdist_worker = os.environ.get("PYTEST_XDIST_WORKER")
-_test_from = _test_setting("TEST_FROM", "local")
-_requested_database_url = make_url(_test_setting("DATABASE_URL", "sqlite+aiosqlite:///./test.db"))
-_worker_database_dir: Path | None = None
-if (
-    _xdist_worker
-    and _test_from == "local"
-    and _requested_database_url.get_backend_name() == "sqlite"
-    and _requested_database_url.database not in (None, "", ":memory:")
-):
-    _worker_database_dir = Path(tempfile.mkdtemp(prefix=f"waylane-pytest-{_xdist_worker}-"))
-    _worker_database_url = str(_requested_database_url.set(database=str(_worker_database_dir / "test.db")))
-    os.environ["DATABASE_URL"] = _worker_database_url
-    os.environ["SQLALCHEMY_DATABASE_URL"] = _worker_database_url
-
-# Local API helpers and application service code must use the same migrated
-# SQLite database. FastAPI dependency overrides alone do not cover code paths
-# that open GetDB() directly (for example, subscription generation).
-if _test_from == "local" and _requested_database_url.get_backend_name() == "sqlite":
-    _active_database_url = _test_setting("DATABASE_URL", str(_requested_database_url))
-    _app_database_url = os.environ.get("SQLALCHEMY_DATABASE_URL")
-    if _app_database_url is not None and make_url(_app_database_url) != make_url(_active_database_url):
-        raise pytest.UsageError("Local SQLite app and test database URLs must match")
-    os.environ["SQLALCHEMY_DATABASE_URL"] = _active_database_url
+# API helpers and internal GetDB calls share a private database per worker.
+os.environ["TEST_FROM"] = "local"
+os.environ["DATABASE_URL"] = os.environ["SQLALCHEMY_DATABASE_URL"] = isolated_url()
 
 # Override settings for tests
 from config import auth_settings, runtime_settings, server_settings
@@ -103,47 +67,10 @@ def pytest_collection_modifyitems(config, items):
 
 
 def pytest_configure(config):
-    """Register test boundaries and require per-worker SQLite for parallel API tests."""
+    """Register test boundaries and require per-worker TimescaleDB for parallel API tests."""
     config.addinivalue_line("markers", "postgres: requires a disposable, loopback-only PostgreSQL test database")
     if config.getoption("--require-postgres"):
         _disposable_postgres_url(required=True)
-    if config.getoption("--backend-ci") and (
-        _test_from != "local" or _requested_database_url.get_backend_name() != "sqlite"
-    ):
-        raise pytest.UsageError("Backend CI requires the local SQLite app/API fixture")
-    if getattr(config, "workerinput", None) is None:
-        return
-
-    if _test_from != "local":
-        raise pytest.UsageError("Parallel tests require TEST_FROM=local and SQLite; use serial tests for CI databases")
-    if _worker_database_dir is None:
-        raise pytest.UsageError("Parallel tests require a file backed SQLite DATABASE_URL")
-
-
-def pytest_unconfigure(config):
-    if _worker_database_dir is not None and _worker_database_dir.exists():
-        for file in _worker_database_dir.iterdir():
-            file.unlink()
-        _worker_database_dir.rmdir()
-
-
-def _disposable_postgres_url(*, required=False):
-    value = os.environ.get("WAYLANE_TEST_POSTGRES_DSN")
-    if not value:
-        if required:
-            raise pytest.UsageError("PostgreSQL CI requires WAYLANE_TEST_POSTGRES_DSN")
-        pytest.skip("Disposable PostgreSQL test database was not supplied")
-    url = make_url(value)
-    if (
-        url.drivername != "postgresql+asyncpg"
-        or url.host != "127.0.0.1"
-        or not url.port
-        or url.username != "waylane_ci"
-        or url.database != "waylane_ci"
-        or url.query
-    ):
-        raise pytest.UsageError("Use only the disposable loopback PostgreSQL database and user waylane_ci")
-    return url
 
 
 @pytest.fixture
@@ -162,7 +89,7 @@ async def postgres_engine():
         async with control.begin() as conn:
             await conn.execute(CreateSchema(schema))
         engine = create_async_engine(
-            url, poolclass=NullPool, connect_args={"server_settings": {"search_path": schema}}
+            url, poolclass=NullPool, connect_args={"server_settings": {"search_path": f"{schema},public"}}
         )
         try:
             yield engine

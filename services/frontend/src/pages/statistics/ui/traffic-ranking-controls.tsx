@@ -1,89 +1,123 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/shared/ui/button'
+import { ChevronRight, Filter, RefreshCw, X } from 'lucide-react'
 import type { RankingFilters } from '@/entities/usage-analytics'
 import type { NodeTelemetrySummary } from '@/entities/node'
-import { StatisticsCheck, StatisticsInput, StatisticsSelect } from './statistics-fields'
+import { Badge } from '@/shared/ui/badge'
+import { compactIdentifier, compactUuidLabel } from '@/shared/lib/compact-identifier'
+import { Button } from '@/shared/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover'
+import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group'
+import { StatisticsCheck, StatisticsSelect } from './statistics-fields'
 import { useStatisticsStatusOptions } from './statistics-field-options'
+import { TrafficPeriod } from './traffic-period'
+import { TrafficSubscriptionFilter } from './traffic-subscription-filter'
 
-type Props = { filters: RankingFilters; patch: (update: Partial<RankingFilters>) => void }
-type NodeChoices = { nodes: NodeTelemetrySummary['nodes'] }
-const fields = 'grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4'
+type Props = {
+  filters: RankingFilters
+  patch: (change: Partial<RankingFilters>) => void
+  nodes: NodeTelemetrySummary['nodes']
+  locked: boolean
+  hiddenCount: number
+  resetHidden: () => void
+  refresh: () => void
+  subscription: string
+  nameSubscription: (id: string, label: string) => void
+}
 
-function WindowControls({ filters: f, patch }: Props) {
+function Grouping({ filters, patch, locked }: Props) {
   const { t } = useTranslation()
-  const windows = [
-    { value: '1', label: t('statisticsSections.dayWindow') },
-    { value: '7', label: t('statisticsSections.weekWindow') },
-    { value: '30', label: t('statisticsSections.monthWindow') },
-    { value: '90', label: t('statisticsSections.quarterWindow') },
-    { value: 'today', label: t('statisticsSections.todayUtc') },
-    { value: 'custom', label: t('statisticsSections.customWindow') },
-    { value: 'all', label: t('statisticsSections.allTime') },
-  ]
-  return <>
-    <StatisticsSelect label={t('statisticsSections.period')} value={f.span} options={windows}
-      onChange={span => patch(span === 'today' ? { span, period: 'hour' } : { span })} />
-    {f.span !== 'all' && <StatisticsSelect label={t('statisticsSections.grouping')} value={f.period}
-      options={[{ value: 'day', label: t('statisticsSections.days') }, { value: 'hour', label: t('statisticsSections.hours') }]}
-      onChange={period => patch({ period })} />}
-    {f.span === 'custom' && <>
-      <StatisticsInput label={t('statisticsSections.fromUtc')} type="datetime-local" step="3600"
-        value={f.start} onChange={e => patch({ start: e.target.value })} />
-      <StatisticsInput label={t('statisticsSections.toExclusiveUtc')} type="datetime-local" step="3600"
-        value={f.end} onChange={e => patch({ end: e.target.value })} />
-    </>}
-  </>
+  if (locked) return <h2 className="font-semibold">{t('serverStats.traffic')}</h2>
+  return <ToggleGroup type="single" size="sm" value={filters.group} aria-label={t('statisticsSections.orientation')}
+    className="inline-flex h-9 rounded-lg border bg-background p-0.5 shadow-sm" onValueChange={group => {
+      if (group === 'subscription' || group === 'node') patch({ group })
+    }}>
+    <ToggleGroupItem value="subscription" className="h-8 px-3">{t('serverStats.subscriptions')}</ToggleGroupItem>
+    <ToggleGroupItem value="node" className="h-8 px-3">{t('statisticsSections.nodesDirectory')}</ToggleGroupItem>
+  </ToggleGroup>
 }
 
-const uuidPattern = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
-
-function rankingNodeOptions(nodes: NodeChoices['nodes'], selected: string, allNodes: string) {
-  const options = nodes.map(node => ({ value: node.node_uuid, label: node.display_name || node.node_uuid }))
-  if (selected && !options.some(option => option.value === selected)) options.unshift({ value: selected, label: selected })
-  return [{ value: '', label: allNodes }, ...options]
-}
-
-function EntityFilters({ filters, patch, nodes }: Props & NodeChoices) {
-  const { t } = useTranslation()
-  const [nodeId, setNode] = useState(filters.nodeId)
-  const [subscriptionId, setSubscription] = useState(filters.subscriptionId)
-  return <form className={fields + ' items-end'} onSubmit={event => {
-    event.preventDefault()
-    patch({ nodeId: nodeId.toLowerCase(), subscriptionId: subscriptionId.toLowerCase() })
-  }}>
-    {!!nodes.length && <StatisticsSelect label={t('statisticsSections.node')} value={nodeId}
-      options={rankingNodeOptions(nodes, nodeId, t('statisticsSections.allNodes'))} onChange={setNode} />}
-    <StatisticsInput label={t('statisticsSections.subscriptionUuid')} pattern={uuidPattern} autoComplete="off"
-      value={subscriptionId} onChange={e => setSubscription(e.target.value.trim())} />
-    <StatisticsInput label={t('statisticsSections.nodeUuid')} pattern={uuidPattern} autoComplete="off"
-      value={nodeId} onChange={e => setNode(e.target.value.trim())} />
-    <Button size="sm" variant="outline" type="submit" className="justify-self-start">{t('statisticsSections.applyIds')}</Button>
-  </form>
-}
-
-function RankingDimensions({ filters: f, patch }: Props) {
+function Filters({ filters, patch, locked, nodes, hiddenCount, resetHidden, subscription, nameSubscription }: Props) {
   const { t } = useTranslation()
   const statuses = useStatisticsStatusOptions()
+  const [choosing, setChoosing] = useState(false)
+  const options = nodes.map(node => ({ value: node.node_uuid, label: node.display_name || node.node_uuid }))
+  if (filters.nodeId && !options.some(o => o.value === filters.nodeId)) options.push({ value: filters.nodeId, label: filters.nodeId })
+  if (choosing) return <TrafficSubscriptionFilter selected={filters.subscriptionId} back={() => setChoosing(false)}
+    choose={(id, label) => {
+      if (id) nameSubscription(id, label)
+      patch({ subscriptionId: id, group: locked || !id ? 'subscription' : 'node' })
+      setChoosing(false)
+    }} />
   return <>
-    <StatisticsSelect label={t('statisticsSections.orientation')} value={f.group}
-      options={[{ value: 'subscription', label: t('statisticsSections.subscriptionsToNodes') }, { value: 'node', label: t('statisticsSections.nodesToSubscriptions') }]}
-      onChange={group => patch({ group })} />
-    <StatisticsSelect label={t('statisticsSections.metric')} value={f.metric} onChange={metric => patch({ metric })}
-      options={[{ value: 'total_bytes', label: t('statisticsSections.total') }, { value: 'upload', label: t('statisticsSections.upload') },
-        { value: 'download', label: t('statisticsSections.download') }]} />
-    <StatisticsSelect label={t('statisticsSections.subscriptionStatus')} value={f.status} onChange={status => patch({ status })} options={statuses} />
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="text-sm font-semibold">{t('trafficView.filters')}</h3>
+      <Button size="sm" variant="ghost" className="text-xs text-primary" onClick={() => patch({
+        status: '', subscriptionId: '', ...(locked ? {} : { nodeId: '' }), include: false,
+      })}>{t('reset')}</Button>
+    </div>
+    {!locked && <StatisticsSelect label={t('statisticsSections.node')} value={filters.nodeId}
+      options={[{ value: '', label: t('statisticsSections.allNodes') }, ...options]}
+      onChange={nodeId => patch({ nodeId, group: 'subscription' })} />}
+    <div className="space-y-1.5">
+      <span className="block text-sm font-medium">{t('statisticsSections.subscription')}</span>
+      <Button variant="outline" aria-label={t('statisticsSections.subscription')} className="h-9 w-full justify-between px-3 font-normal"
+        onClick={() => setChoosing(true)}>
+        <span className="truncate" title={filters.subscriptionId}>{compactUuidLabel(subscription) || t('statisticsSections.all')}</span><ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+      </Button>
+    </div>
+    <StatisticsSelect label={t('statisticsSections.subscriptionStatus')} value={filters.status}
+      onChange={status => patch({ status })} options={statuses} />
+    {hiddenCount > 0 && <div className="space-y-2 border-t pt-3">
+      <StatisticsCheck label={t('statisticsSections.includeHidden')} checked={filters.include} onChange={include => patch({ include })} />
+      <Button size="sm" variant="ghost" onClick={resetHidden}>{t('trafficView.reset')} ({hiddenCount})</Button>
+    </div>}
   </>
 }
 
-export function RankingControls({ filters, patch, nodes }: Props & NodeChoices) {
+function useActiveFilters({ filters, nodes, locked, subscription, patch, hiddenCount }: Props) {
   const { t } = useTranslation()
-  return <div className="space-y-3">
-    <div className={fields}>
-      <WindowControls filters={filters} patch={patch} />
-      <RankingDimensions filters={filters} patch={patch} />
+  const statuses = useStatisticsStatusOptions()
+  const node = nodes.find(n => n.node_uuid === filters.nodeId)
+  const chips = []
+  if (!locked && filters.nodeId) chips.push({ key: 'node', label: node?.display_name || compactIdentifier(filters.nodeId), clear: () => patch({ nodeId: '' }) })
+  const name = compactUuidLabel(subscription)
+  if (filters.subscriptionId) chips.push({ key: 'subscription', label: t('statisticsSections.subscription') + ' · ' + name,
+    clear: () => patch({ subscriptionId: '', group: 'subscription' }) })
+  if (filters.peer) chips.push({ key: 'peer', label: filters.peer.label, clear: () => patch({ peer: undefined }) })
+  if (filters.status) chips.push({ key: 'status', label: statuses.find(s => s.value === filters.status)?.label, clear: () => patch({ status: '' }) })
+  if (hiddenCount && filters.include) chips.push({ key: 'include', label: t('statisticsSections.includeHidden'), clear: () => patch({ include: false }) })
+  return chips
+}
+
+export function RankingControls(props: Props) {
+  const { t } = useTranslation()
+  const chips = useActiveFilters(props)
+  const count = chips.length + Number(!props.filters.include && props.hiddenCount > 0)
+  return <>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <Grouping {...props} />
+      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+        <TrafficPeriod filters={props.filters} patch={props.patch} />
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="icon-md" variant="ghost" className="relative shrink-0 rounded-lg border" aria-label={t('trafficView.filters')}>
+              <Filter />
+              {count > 0 && <Badge className="absolute -end-1 -top-1 flex size-4 items-center justify-center rounded-full p-0 text-[10px]">{count}</Badge>}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="z-40 w-80 space-y-4 [&_label]:block" aria-label={t('trafficView.filters')}>
+            <Filters {...props} />
+          </PopoverContent>
+        </Popover>
+        {!props.locked && <Button variant="ghost" size="icon-md" className="shrink-0 rounded-lg border"
+          aria-label={t('statisticsSections.refresh')} onClick={props.refresh}><RefreshCw /></Button>}
+      </div>
     </div>
-    <EntityFilters filters={filters} patch={patch} nodes={nodes} />
-    <StatisticsCheck label={t('statisticsSections.includeHidden')} checked={filters.include} onChange={include => patch({ include })} />
-  </div>
+    {!!chips.length && <div className="flex flex-wrap gap-2">
+      {chips.map(chip => <Button key={chip.key} title={chip.key === 'subscription' ? props.filters.subscriptionId : undefined} size="sm" variant="secondary" className="h-7 max-w-full gap-1.5 rounded-full px-3 text-xs" onClick={chip.clear}>
+        <span className="truncate">{chip.label}</span><X className="size-3 shrink-0" />
+      </Button>)}
+    </div>}
+  </>
 }

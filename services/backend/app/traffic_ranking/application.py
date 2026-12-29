@@ -34,6 +34,6 @@ async def report(reader: TrafficReader, plan: Ranking, now: datetime) -> Traffic
     snapshot = await reader.read(plan)
     window = plan.filters.window
     buckets = () if window is None else tuple(
-        ReportBucket(bucket, incomplete_period(bucket.start, plan.period, window, now)) for bucket in snapshot.buckets
+        ReportBucket(bucket, incomplete_period(bucket.start, plan.period, window, now, plan.zone)) for bucket in snapshot.buckets
     )
     return TrafficReport(plan, snapshot.rows, snapshot.summary, buckets)

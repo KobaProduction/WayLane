@@ -198,8 +198,10 @@ def _register_nats_handlers(
     """Register product messages when this application owns the runtime."""
     async def start_router():
         from app.nats.node_presence import receive_presence
+        from app.nats.subscription_traffic import receive_traffic
 
         router.register_handler(MessageTopic.NODE_PRESENCE, receive_presence)
+        router.register_handler(MessageTopic.SUBSCRIPTION_TRAFFIC, receive_traffic)
         if enable_settings:
             router.register_handler(MessageTopic.SETTING, handle_settings_message)
         if ignore_host_messages:

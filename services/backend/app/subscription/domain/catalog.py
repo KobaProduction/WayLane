@@ -11,6 +11,8 @@ class CatalogOrder(StrEnum):
     expiry_last = "-expire_at"
     traffic_first = "used_traffic"
     traffic_last = "-used_traffic"
+    recent_activity = "-last_traffic_at"
+    oldest_activity = "last_traffic_at"
 
 
 @dataclass(frozen=True)

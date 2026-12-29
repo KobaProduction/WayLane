@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.crud import subscription as crud
@@ -17,6 +17,7 @@ from app.jobs import remove_expired_subscriptions as job
 from app.subscription.application.expiry_cleanup import delete_due_subscriptions, dispatch_expired_deletions
 from app.subscription.domain.expiry_cleanup import ExpiryCandidate
 from app.subscription.ports.expiry_cleanup import ExpiryDeletionStore
+from tests.database import isolated_engine
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -73,7 +74,7 @@ async def test_failed_delete_or_reconcile_never_notifies(fails):
 
 @pytest.mark.asyncio
 async def test_scheduled_cleanup_respects_grace_and_notifies_only_after_commit_and_reconcile(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'cleanup.sqlite3'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     expired, limited, active = SubscriptionStatus.expired, SubscriptionStatus.limited, SubscriptionStatus.active
     specs = {

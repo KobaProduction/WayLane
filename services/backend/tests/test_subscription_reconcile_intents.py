@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.crud.subscription import bulk_revoke_subscription_sub, remove_subscriptions
@@ -31,16 +31,15 @@ from app.subscription.adapters.reconcile_intents import (
 )
 from app.subscription.application.reconcile_intents import process_deferred_intents, process_reconcile_intents
 from app.subscription.domain.reconcile_intents import ReconcilePageConflict
+from tests.database import isolated_engine
 
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
 
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    url = f"sqlite+aiosqlite:///{(tmp_path / 'intent.db').as_posix()}"
-    engine = create_async_engine(url, connect_args={"timeout": 5})
+    engine = isolated_engine()
     async with engine.begin() as conn:
-        await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         await conn.run_sync(Base.metadata.create_all)
     try:
         yield async_sessionmaker(engine, expire_on_commit=False, autoflush=False)

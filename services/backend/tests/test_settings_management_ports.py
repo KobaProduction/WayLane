@@ -1,4 +1,4 @@
-"""Settings write ports and the existing ASGI route against a disposable SQLite database."""
+"""Settings write ports and the existing ASGI route against a disposable TimescaleDB database."""
 
 from unittest.mock import AsyncMock
 
@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base, get_db
 from app.db.models import Settings
@@ -17,6 +17,7 @@ from app.routers.settings import router
 from app.settings_management import adapters
 from app.settings_management.application import write_general_settings
 from app.settings_management.domain import SettingsPatch
+from tests.database import isolated_engine
 
 
 @pytest.mark.asyncio
@@ -45,7 +46,7 @@ async def test_refresh_failure_does_not_publish_or_repeat_commit():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interrupt_refresh", [False, True])
 async def test_settings_route_retains_auth_guard_projection_and_after_commit_order(tmp_path, monkeypatch, interrupt_refresh):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'settings-ports.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
     app.include_router(router)
@@ -66,8 +67,6 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
             current = (await session.execute(select(Settings))).scalar_one()
             assert current.general["on_hold_timeout_action"] == "disable"
             assert current.general["default_method"] == "aes-256-gcm"
-            assert current.general["xray_usage_billing_enabled"] is True
-            assert current.general["blazecore_usage_billing_enabled"] is True
             assert current.subscription["custom_variables"] == variables
         calls.append("refresh")
         if interrupt_refresh:
@@ -91,9 +90,7 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
                 notification_enable={},
                 subscription={"rules": [], "custom_variables": variables},
                 hwid={},
-                general={"default_method": "aes-256-gcm", "on_hold_timeout_action": "activate",
-                         "xray_usage_billing_enabled": True,
-                         "blazecore_usage_billing_enabled": True},
+                general={"default_method": "aes-256-gcm", "on_hold_timeout_action": "activate"},
             ))
             await session.commit()
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as http:

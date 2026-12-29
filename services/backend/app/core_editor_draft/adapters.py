@@ -37,7 +37,6 @@ from app.core_editor_draft.domain import (
 from app.core_editor_history.adapters import SQLVersionHistory
 from app.core_editor_history.application import select_blaze_draft_source
 from app.core_editor_history.domain import RevisionUnavailable
-from app.db.base import begin_immediate_if_sqlite
 from app.tls_material.adapters.pems import validate_certificate_pair
 
 _DRAFT_CODECS = NativeDraftCodecs(
@@ -145,8 +144,6 @@ class CatalogDraftWriter:
     def __init__(self, db: AsyncSession, *, commit: bool = True):
         self.db, self.commit = db, commit
 
-    async def lock(self):
-        await begin_immediate_if_sqlite(self.db)
 
     def name(self, value):
         return configuration_name(value)

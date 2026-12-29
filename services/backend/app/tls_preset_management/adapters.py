@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets.adapters import tls_dependency_count
 from app.db.acme import acme_orders
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_blazecore_profiles
 from app.db.tls import tls_presets
 from app.tls_material.adapters.pems import validate_certificate_pair
@@ -44,7 +43,6 @@ class SqlPresetStore:
         return PresetControlState(row["revision"], row["webhook_token_hash"]) if row else None
 
     async def lock_for_delete(self, preset_id: str) -> bool:
-        await begin_immediate_if_sqlite(self.db)
         # ACME publishes while holding its order before the TLS row. Match that
         # order, since deleting a TLS preset can SET NULL on that same order.
         await self.db.execute(
@@ -110,7 +108,6 @@ class SqlPresetStore:
         return changed.rowcount == 1
 
     async def lock_rotation(self, preset_id: str) -> None:
-        await begin_immediate_if_sqlite(self.db)
         # Bind holds a key-share lock. Agree on the bound set before publishing
         # any desired generation for the new certificate.
         await self.db.scalar(select(tls_presets.c.id).where(tls_presets.c.id == preset_id).with_for_update())

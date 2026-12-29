@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import (
@@ -34,6 +34,7 @@ from app.routers.node_registry import (
 )
 from app.xray_admission_projection.adapters import inject_managed_subscriptions
 from app.xray_admission_projection.domain import ManagedSubscriptionError
+from tests.database import isolated_engine
 
 
 def config(tag="allow-vless", protocol="vless"):
@@ -43,7 +44,7 @@ def config(tag="allow-vless", protocol="vless"):
 
 
 async def setup_db(tmp_path, *, protocol="vless", unpaid_revision=1):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/subscriptions-wss.db")
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -369,7 +370,7 @@ def test_pending_operator_image_update_survives_subscription_reconcile(tmp_path)
 
 
 def test_managed_candidates_postgresql_distinct_excludes_json_credentials():
-    """PostgreSQL JSON cannot participate in DISTINCT (SQLite accepts it)."""
+    """PostgreSQL JSON cannot participate in DISTINCT (TimescaleDB accepts it)."""
     from datetime import UTC, datetime
 
     from sqlalchemy.dialects import postgresql

@@ -11,7 +11,6 @@ from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_MANAGEM
 from app.blazecore_grants.domain import BLAZE_ACCESS_CAPABILITY
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
 from app.blazecore_usage.adapters import invalidate_blaze_billing
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import (
     Group,
     blazecore_apply_plans as plans,
@@ -103,7 +102,6 @@ class SqlReplacement:
         return (await self.db.execute(query)).mappings().one_or_none()
 
     async def lock_baseline(self, node: str, *, activation: bool = False) -> Baseline:
-        await begin_immediate_if_sqlite(self.db)
         return await self._serving_baseline(node, activation=activation, lock=True)
 
     async def preview_baseline(self, node: str) -> Baseline:
@@ -202,7 +200,6 @@ class SqlReplacement:
                 raise Conflict("baseline_changed")
 
     async def finish_access(self, node: str, seen: GrantObservation) -> None:
-        await begin_immediate_if_sqlite(self.db)
         if not available(await self.registration(node, lock=True), activation=True):
             return
         serving = await self._row(desired, node, lock=True)

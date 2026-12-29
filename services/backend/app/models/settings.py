@@ -320,13 +320,6 @@ class GeneralSettingsUpdate(General):
     custom_variables: SkipJsonSchema[list[CustomVariable] | None] = Field(default=None)
 
 
-class TrafficAccountingSettings(BaseModel):
-    """Technical quota accounting, independent of commercial tariff ownership."""
-
-    model_config = ConfigDict(extra="forbid")
-    enabled: bool = Field(strict=True)
-
-
 class SettingsSchema(BaseModel):
     webhook: Webhook | None = Field(default=None)
     notification_enable: NotificationEnable | None = Field(default=None)

@@ -5,12 +5,13 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.core_runtime.adapters.registry as manager_module
 from app.core_runtime.adapters.registry import CoreManager
 from app.db.models import CoreConfig, CoreType
 from app.nats.message import MessageTopic
+from tests.database import isolated_engine
 
 
 def xray_config(tag):
@@ -29,7 +30,7 @@ def update_notice(core_id, tag):
 
 @pytest_asyncio.fixture
 async def projection_sessions(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'projection.sqlite').as_posix()}")
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(CoreConfig.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)

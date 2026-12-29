@@ -12,6 +12,7 @@ from ipaddress import IPv4Address, ip_address
 from uuid import UUID
 
 from app.core_configs_catalog.domain import _operator_listener_name
+from app.core_configs_catalog.domain.routing_rules import blocked_fallback
 
 _HOST_PART = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.ASCII)
 _SHORT_ID = re.compile(r"^(?:[0-9a-f]{2}){1,8}$", re.ASCII)
@@ -94,8 +95,7 @@ def native_reality_entry(*, name: str, bind_host: str, port: int, sni: str,
                 "protocol": _vless_access(vless_user_id, managed_users),
             },
         }},
-        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
-                   "client_chain": {"protocol": {"type": "direct"}}}],
+        "rules": [blocked_fallback()],
     }
 
 

@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_configs_catalog.adapters.xray_document import bind_document, shared_profile
 from app.core_configs_catalog.adapters.xray_protection import PROTECTED_FIELDS
 from app.core_preset_management.domain import CorePresetError
-from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import core_slot_available, power_in_flight, switching
 from app.db.crud.core import lock_core_config_for_projection
 from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
@@ -24,8 +23,6 @@ class SQLControlState:
     def __init__(self, db):
         self.db = db
 
-    async def begin(self):
-        await begin_immediate_if_sqlite(self.db)
 
     async def node(self, node):
         fields = node_agent_registrations.c
@@ -152,8 +149,6 @@ class SQLAgentExchange:
             "config": desired.saved_config, "source_core_id": desired.source_core,
         })
 
-    async def lock(self):
-        await begin_immediate_if_sqlite(self.db)
 
     async def previous_report(self, node):
         fields = node_agent_xray_desired.c

@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import SWITCH_RESULTS, power_in_flight
 from app.db.models import (
     node_agent_registrations,
@@ -37,8 +36,6 @@ class _SQLSubscriptionReconcile:
         query = select(node_agent_xray_managed_inbounds.c.node_uuid).limit(1)
         return await self.db.scalar(query) is not None
 
-    async def begin(self):
-        await begin_immediate_if_sqlite(self.db)
 
     async def lock_targets(self, limit: int) -> list[Target]:
         # The durable worker also locks its ledger before touching desired generations.
@@ -159,7 +156,6 @@ class SqlManualSync:
         self.db = db
 
     async def _lock(self, node: str) -> None:
-        await begin_immediate_if_sqlite(self.db)
         # Re-read lifecycle and admission after locking the same Node/desired rows as Xray assignment.
         desired, registration = node_agent_xray_desired, node_agent_registrations
         await self.db.execute(

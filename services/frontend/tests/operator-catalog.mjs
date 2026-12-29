@@ -36,10 +36,16 @@ try {
   })
   const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block', viewport: { width: 390, height: 844 } })
   page.setDefaultTimeout(12000)
-  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+  await page.addInitScript(() => {
+    localStorage.setItem('i18nextLng', 'en')
+    localStorage.setItem('token', 'fixture')
+  })
   await page.routeWebSocket('**/*', socket => socket.close())
   let session = actor
   let wrongDetail = false
+  let failRefresh = false
+  let signalTraffic
+  const traffic = new Promise(resolve => { signalTraffic = resolve })
   const writes = []
   const fatal = []
   page.on('pageerror', error => fatal.push(error.message))
@@ -52,11 +58,16 @@ try {
       writes.push(url.pathname)
       return route.abort()
     }
+    if (url.pathname === '/api/subscriptions/traffic/events') {
+      return traffic.then(() => route.fulfill({ contentType: 'text/event-stream', body: 'event: subscriptions.traffic\ndata: {}\n\n' }))
+    }
+    if (failRefresh && url.pathname === '/api/subscriptions/' + uuid)
+      return route.fulfill({ status: 503, json: {} })
     const responses = {
       '/api/admin': session,
       '/api/subscriptions': { total: 1, limit: 30, offset: 0, items: [record] },
       '/api/subscriptions/group-options': { groups, total: groups.length },
-      ['/api/subscriptions/' + uuid]: wrongDetail ? { ...record, uuid: alternate } : record,
+      ['/api/subscriptions/' + uuid]: wrongDetail ? { ...record, uuid: alternate } : { ...record, edit_version: session === actor ? 'v1' : null },
     }
     return route.fulfill({ json: responses[url.pathname] ?? {} })
   })
@@ -64,18 +75,18 @@ try {
     const url = new URL(request.url())
     return url.pathname === '/api/subscriptions' && url.searchParams.getAll(key).includes(value)
   })
-  await page.goto(urlFor(origin, '/subscriptions'))
+  await page.goto(urlFor(origin, '/subscriptions'), { timeout: 90000, waitUntil: 'domcontentloaded' })
   const table = page.getByRole('table', { name: 'Subscriptions', exact: true })
   await table.getByRole('row').nth(1).waitFor()
   await table.getByText('1 GiB / 2 GiB', { exact: true }).waitFor()
   const headers = await table.getByRole('columnheader').allTextContents()
-  const uuidIndex = headers.indexOf(title('subscriptionUuid'))
+  const uuidIndex = headers.indexOf(title('subscriptionOperator.uuidColumn'))
   assert.ok(uuidIndex >= 0)
   assert.equal(headers[uuidIndex + 1], title('subscriptionOperator.noteColumn'))
   const cells = table.getByRole('row').nth(1).getByRole('cell')
-  assert.equal(await cells.nth(uuidIndex).getByRole('link', { name: new RegExp(uuid) }).textContent(), uuid)
+  assert.equal(await cells.nth(uuidIndex).getByRole('link', { name: new RegExp(uuid) }).textContent(), 'a110…0001')
   assert.equal(await cells.nth(uuidIndex + 1).textContent(), record.note)
-  assert.equal(await table.evaluate(element => element.scrollWidth <= 390), true, 'compact mobile table fits the viewport')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= 390), true, 'table scroll stays within the mobile viewport')
   await page.getByRole('searchbox', { name: 'Subscription ID' }).fill('A110')
   const search = waitForCatalog('uuid_search', 'a110')
   await page.getByRole('button', { name: 'Search', exact: true }).click()
@@ -101,6 +112,17 @@ try {
   await page.getByRole('dialog').getByText(uuid, { exact: true }).waitFor()
   const trafficLink = page.getByRole('dialog').getByRole('link', { name: title('subscriptionOperator.serverTraffic') })
   assert.equal(new URL(await trafficLink.evaluate(link => link.href)).hash, '#/statistics/subscription-traffic?subscription_uuid=' + uuid)
+  const note = page.getByRole('dialog').getByRole('textbox', { name: title('subscriptionOperator.note') })
+  await note.fill('Unsaved note')
+  failRefresh = true
+  signalTraffic()
+  const retry = page.getByRole('dialog').getByRole('button', { name: title('retry') })
+  await retry.waitFor()
+  assert.equal(await note.isVisible(), false)
+  failRefresh = false
+  await retry.click()
+  await note.waitFor()
+  assert.equal(await note.inputValue(), 'Unsaved note')
   await page.keyboard.press('Escape')
   await table.waitFor()
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-subscription-link'))
@@ -112,6 +134,7 @@ try {
   const card = page.getByRole('article').filter({ has: page.getByRole('link', { name: new RegExp(uuid) }) })
   await card.getByText('1 GiB / 2 GiB', { exact: true }).waitFor()
   await card.getByText(record.note, { exact: true }).waitFor()
+  assert.deepEqual(await card.locator('time').evaluateAll(times => times.map(time => time.dateTime)), [record.last_traffic_at, record.last_refresh_at])
   const gridIdentity = card.getByRole('link', { name: new RegExp(uuid) })
   await gridIdentity.focus()
   await page.keyboard.press('Enter')

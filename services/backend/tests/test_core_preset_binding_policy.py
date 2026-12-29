@@ -25,13 +25,13 @@ async def test_bound_node_vetoes_preset_change_before_projection_or_write():
     with pytest.raises(PresetInUseByNode, match="assigned to an autonomous Node"):
         await service.bind(BindingRequest(7, "preset", "tag"))
     assert store.mock_calls == [
-        call.begin(), call.lock_preset_kind("preset"), call.lock_core_target(7), call.has_persisted_assignment([7]),
+        call.lock_preset_kind("preset"), call.lock_core_target(7), call.has_persisted_assignment([7]),
     ]
     store.reset_mock()
 
     with pytest.raises(PresetInUseByNode, match="assigned to an autonomous Node"):
         await service.make_reality_manual(7, "tag")
-    assert store.mock_calls == [call.begin(), call.lock_core_target(7), call.has_persisted_assignment([7])]
+    assert store.mock_calls == [call.lock_core_target(7), call.has_persisted_assignment([7])]
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,7 @@ async def test_wrong_kind_tag_locks_before_veto_and_never_writes():
     with pytest.raises(PresetTargetInvalid, match="__routing__"):
         await CorePresetBindings(store).bind(BindingRequest(7, "preset", "inbound"))
     assert store.mock_calls == [
-        call.begin(), call.lock_preset_kind("preset"), call.lock_core_target(7), call.has_persisted_assignment([7]),
+        call.lock_preset_kind("preset"), call.lock_core_target(7), call.has_persisted_assignment([7]),
     ]
 
 
@@ -65,7 +65,6 @@ async def test_rebinding_reuses_slot_and_refreshes_only_after_successful_commit(
         assert await service.bind(request) == PublicBinding("slot", 7, "new", "inbound", "vless")
 
     calls = [
-        call.begin(),
         call.lock_preset_kind("new"),
         call.lock_core_target(7),
         call.has_persisted_assignment([7]),
@@ -92,7 +91,6 @@ async def test_manual_replacement_rejection_leaves_managed_binding_in_place():
         await CorePresetBindings(store).make_reality_manual(7, "inbound")
 
     assert store.mock_calls == [
-        call.begin(),
         call.lock_core_target(7),
         call.has_persisted_assignment([7]),
         call.lookup_binding(7, "reality", "inbound"),

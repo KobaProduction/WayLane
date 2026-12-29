@@ -10,7 +10,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, validate_document_entries
 from app.composable_presets.domain import CompositionError
@@ -33,6 +33,7 @@ from app.routers.saved_core_configs import (
     list_saved_reality_listeners,
 )
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def reality_fields():
@@ -42,6 +43,25 @@ def reality_fields():
         "private_key": base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("="),
         "short_id": "0123456789abcdef", "vless_user_id": str(uuid4()),
     }
+
+
+def test_new_reality_blocks_until_direct_is_explicit_and_survives_roundtrip():
+    from app.core_catalog_fields.domain.codec import import_document, project_record, source_record
+    from app.core_configs_catalog.domain import linked_native_route, public_native_routes
+    from app.core_configs_catalog.domain.portable import project_xray
+
+    entry = native_reality_entry(**reality_fields())
+    entries = [entry]
+    for mode in ("block", "direct", "block"):
+        assert public_native_routes(entries)["inbounds"][0]["mode"] == mode
+        record = source_record(entries)
+        assert project_record(record) == entries
+        assert project_xray(entries, limit=1).config["routing"]["rules"][-1]["outboundTag"] == mode
+        entries = linked_native_route(entries, entry["name"], "direct" if mode == "block" else "block", None)
+    document = record["document"]
+    document["inbounds"][entry["name"]]["routing"] = "allow-all-direct"
+    document.pop("routing", None)
+    assert public_native_routes(import_document(document))["inbounds"][0]["mode"] == "direct"
 
 
 def test_reality_listener_is_native_and_secret_safe():
@@ -183,7 +203,7 @@ def test_reality_rejects_bad_host_port_key_sni_shortid_and_vless_uuid():
 def test_saved_reality_creation_cas_and_redacted_projection(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'reality.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine,expire_on_commit=False)

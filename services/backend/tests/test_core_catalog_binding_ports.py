@@ -56,7 +56,6 @@ def test_preview_is_read_only_normalizes_target_and_never_renders_expanded_mater
             "target_identity", "expand", "validate",
         ]
         assert "private_material" not in repr(result)
-        store.lock_for_write.assert_not_awaited()
         store.bind.assert_not_awaited()
         store.unbind.assert_not_awaited()
 
@@ -80,11 +79,11 @@ def test_duplicate_binding_or_target_rejected_before_touching_protected_block(bi
 
 
 @pytest.mark.parametrize("pin", [True, False])
-def test_attach_locks_then_validates_then_rechecks_pointer_before_one_cas(pin):
+def test_attach_validates_then_rechecks_pointer_before_one_cas(pin):
     async def exercise():
         store = fake()
         assert (await attach(store, REQUEST, pin=pin))["core_revision"] == 3
-        assert actions(store)[0] == "lock_for_write"
+        assert actions(store)[0] == "assert_target"
         assert actions(store)[-4:] == ["load_document", "source", "target_identity", "bind"]
         assert actions(store).index("validate") < actions(store).index("bind")
         store.bind.assert_awaited_once_with(REQUEST, Placement("replace", POINTER, IDENTITY), 3 if pin else None)
@@ -103,7 +102,7 @@ def test_failed_writer_and_detach_do_not_retry_or_claim_an_application():
         assert await detach(detached, CONFIG, 2, BLOCK) == {
             "config_id": CONFIG, "revision": 3, "runtime_state": "not_queued", "requires_manual_node_apply": True,
         }
-        assert actions(detached) == ["lock_for_write", "load_document", "source", "unbind"]
+        assert actions(detached) == ["load_document", "source", "unbind"]
         stale = fake()
         stale.load_document.return_value = SavedDocument(5, sentinel.saved_document)
         with pytest.raises(BindingConflict, match="changed"):

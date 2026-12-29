@@ -6,7 +6,6 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.db import AsyncSession
-from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.host import (
     create_host,
     get_host_by_id,
@@ -327,7 +326,6 @@ class SqlHostPriorityOrder:
         self.rows: dict[int, ProxyHost] = {}
 
     async def lock_priorities(self) -> dict[int, int]:
-        await begin_immediate_if_sqlite(self.db)
         statement = select(ProxyHost).order_by(ProxyHost.id).with_for_update().execution_options(populate_existing=True)
         self.rows = {host.id: host for host in (await self.db.scalars(statement)).all()}
         return {host.id: host.priority for host in self.rows.values()}

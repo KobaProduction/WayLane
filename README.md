@@ -57,7 +57,7 @@ The [Subscription Access contract](docs/contracts/subscription-access.md) is the
 product and acceptance authority for public subscription URLs, client formats,
 HWID admission, refusal presentation, browser display and device webhooks.
 For **standalone local development and functional testing** (real FastAPI
-application, SQLite, React/Vite HMR, local API/business logic and Internal
+application, TimescaleDB, React/Vite HMR, local API/business logic and Internal
 Playwright without Docker or live VPN), follow
 [scripts/local-dev/README.md](scripts/local-dev/README.md).
 For all-in-one and external-dependency Compose variants, use the

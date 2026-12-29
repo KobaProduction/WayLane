@@ -7,18 +7,19 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.models import Settings
 from app.models.settings import Subscription
 from app.models.subscription_response_policy import Notice, ResponseRule
 from app.subscription.adapters.access_http import read_subscription_access, update_subscription_access
+from tests.database import isolated_engine
 
 
 @pytest.mark.asyncio
 async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "access.db"))
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         tables = set(Base.metadata.tables)

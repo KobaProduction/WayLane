@@ -1,4 +1,4 @@
-"""The same read-model contract is exercised with a fake clock and over an ASGI/SQLite transport."""
+"""The same read-model contract is exercised with a fake clock and over an ASGI/TimescaleDB transport."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -27,9 +27,8 @@ def test_summary_edges_are_deterministic_and_do_not_present_cumulative_bytes_as_
                                           {**reg, "node_uuid": "c", "last_seen_at": now - timedelta(seconds=91)}]
         store.counters.return_value = [{"node_uuid": "a", "total_uplink": 2**53, "total_downlink": 10},
                                        {"node_uuid": "a", "total_uplink": 2, "total_downlink": 1}]
-        store.xray_billing_enabled.return_value = True
         result = await service.summary()
-        assert result["billing_authoritative"] is False and result["billing_enabled"] is True
+        assert result["billing_authoritative"] is False
         assert result["registered_nodes"] == 3 and result["fresh_wss_nodes"] == 1
         a, b, c = result["nodes"]
         assert a["total_uplink"] == str(2**53 + 2) and a["total_downlink"] == "11" and a["wss_fresh"]
@@ -75,9 +74,11 @@ async def test_http_missing_machine_packet_does_not_refresh_last_machine_receipt
         assert before["cpu_logical_count"] is None and before["machine_metrics_received_at"] is None
         now += timedelta(seconds=10)
         packet = {"scope": "agent-runtime", "hostname": "fixture", "os": "linux", "arch": "amd64",
-                  "cpu_logical_count": 4, "memory_total_bytes": 2048, "memory_available_bytes": 0,
+                  "cpu_logical_count": 4, "cpu_percent": 37.5, "memory_total_bytes": 2048, "memory_available_bytes": 0,
                   "disk_total_bytes": 0, "disk_free_bytes": 0, "load_1": 0, "uptime_seconds": 30}
-        measured = await heartbeat(machine_metrics=packet)
+        measured = await heartbeat(machine_metrics=packet, capabilities=[f"feature.{n}" for n in range(33)])
+        assert measured["cpu_percent"] == 37.5 and measured["load_1"] == 0
+        assert measured["disk_free_bytes"] == 0
         assert datetime.fromisoformat(measured["machine_metrics_received_at"]) == now
         assert measured["memory_available_bytes"] == 0
         now += timedelta(seconds=17)
@@ -102,13 +103,13 @@ def test_read_port_never_receives_unbounded_ranges_or_unsanitized_assignment_res
         with pytest.raises(InvalidScope):
             await service.hours(None, None, 91)
         store.hours.assert_not_awaited()
-        store.assignments.return_value = [{"node_uuid": "n", "display_name": "N", "registration_status": "approved",
-            "runtime_status": "running", "generation": 2, "applied_generation": 1,
-            "config": {"outbounds": [{"tag": "z", "private_key": "do-not-export"}, {"tag": "a"}, {"tag": "z"}]}}]
-        result = (await service.assignments(2))["assignments"][0]
-        assert result["outbound_tags"] == ["a", "z"] and result["latency_supported"] is False
-        assert result["apply_available"] is True
-        assert "config" not in result and "do-not-export" not in str(result)
+        target = {
+            "node_uuid": "n", "display_name": "N", "registration_status": "approved",
+            "runtime_status": "running", "generation": 2, "applied_generation": 2,
+        }
+        store.assignments.return_value = [{**target, "capabilities": ["core.latency.v1"], "lifecycle_active": False}]
+        assert await service.assignments(2) == {"assignments": [{**target, "apply_available": True}]}
+        store.assignments.assert_awaited_once_with(2, 257)
 
     asyncio.run(run())
 

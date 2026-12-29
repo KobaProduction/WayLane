@@ -21,7 +21,6 @@ from app.composable_presets.domain import (
 )
 from app.composable_presets.domain.semantics import PortablePresetError, parse_portable
 from app.core_configs_catalog.adapters import repository as saved_cores
-from app.db.base import begin_immediate_if_sqlite
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
 from . import repository
@@ -63,7 +62,6 @@ async def _build_sources(
 async def validate_block(db: AsyncSession, engine: str, document: object, *,
                          draft_id: str | None = None, kind: str = "") -> list[dict[str, str]]:
     """Validate recursively, including pinned TLS revisions, without exposing expanded secrets."""
-    await begin_immediate_if_sqlite(db)
     deps = dependency_keys(document)
     fetch = await _build_sources(db, engine, document, draft_id=draft_id, lock=True)
     expanded = compose_document(document, fetch)
@@ -101,8 +99,6 @@ class SQLPresetCatalog:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def lock(self) -> None:
-        await begin_immediate_if_sqlite(self.db)
 
     async def rollback(self) -> None:
         await self.db.rollback()

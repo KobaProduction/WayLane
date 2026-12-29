@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain import StateConflict, next_generation
 from app.blazecore_control.domain.official import OfficialRelease, encode_official_config
@@ -16,6 +16,7 @@ from app.core_runtime.adapters import node_commands as cmd
 from app.db.base import Base
 from app.node_enrollment.adapters import SQLRegistry
 from app.routers import node_core_logs_http as logs
+from tests.database import isolated_engine
 from tests.node_registry_fixture import node_http
 
 
@@ -28,8 +29,8 @@ async def test_core_logs_require_permission(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_log_stream_sqlite(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'logs.db'}", pool_size=1, max_overflow=0)
+async def test_log_stream_timescale(tmp_path, monkeypatch):
+    engine = isolated_engine()
     try:
         await exercise(engine, async_sessionmaker(engine), monkeypatch)
     finally:

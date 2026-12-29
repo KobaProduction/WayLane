@@ -1,5 +1,5 @@
 /** Native changes stay on the single Core Editor session until a revision-fenced Save. */
-export type BlazeRouteChange = { name: string; mode: 'direct' | 'group'; group_name: string | null }
+export type BlazeRouteChange = { name: string; mode: 'block' | 'direct' | 'group'; group_name: string | null }
 export type BlazeGroupChange = { name: string; strategy: 'selector' | 'round-robin' | 'url-test'; default: string | null;
   url?: string; interval?: number; timeout?: number; tolerance?: number; lazy?: boolean }
 export type BlazeRuleChange = { scope?: "routing" | "rule_sets" | "inbounds" } & (
@@ -203,10 +203,15 @@ export function stageBlazeEntry(
   return { ...current, entries: [...entries, next] }
 }
 
+export function routingChoice<T extends { mode: string; group_name?: string | null }>({ mode, group_name }: T) {
+  if (mode === 'group') return 'group:' + (group_name ?? '')
+  return mode === 'direct' || mode === 'block' ? mode : ''
+}
+
 export function stageBlazeRoute(
-  current: BlazeDocumentChanges, next: BlazeRouteChange, savedChoice: string,
+  current: BlazeDocumentChanges, next: BlazeRouteChange, savedChoice = 'block',
 ): BlazeDocumentChanges {
-  const expected = next.mode === 'direct' ? 'direct' : `group:${next.group_name}`
+  const expected = routingChoice(next)
   const routing = { ...current.routing }
   if (!current.jsonSteps?.length && expected === savedChoice) delete routing[next.name]
   else Object.defineProperty(routing, next.name, { value: next, enumerable: true, configurable: true, writable: true })

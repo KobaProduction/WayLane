@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.admin_access.adapters import role_reconciliation, roles as sql_roles
 from app.admin_access.adapters.role_refresh_intents import _scoped_nodes
@@ -53,6 +53,7 @@ from app.subscription.adapters import delivery_runtime
 from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
 from app.subscription.application.reconcile_intents import process_deferred_intents
 from app.xray_admission_projection.adapters import inject_managed_subscriptions, managed_xray_admission
+from tests.database import isolated_engine
 
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
 AFFECTED = tuple(str(UUID(int=index)) for index in range(1, 19))
@@ -61,7 +62,7 @@ OUTSIDE = tuple(str(UUID(int=index)) for index in range(101, 109))
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'role-refresh.db').as_posix()}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

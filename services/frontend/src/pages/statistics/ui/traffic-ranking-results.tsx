@@ -1,75 +1,78 @@
 import { useState } from 'react'
-import { Button } from '@/shared/ui/button'
-import {
-  oppositeTrafficGroup, rankingQuery, RANKING_MAX_EXCLUDED, RANKING_PAGE_SIZE,
-  type RankingExclusions, type RankingFilters, type TrafficGroupBy, type TrafficRankingRow, type TrafficRanking,
-} from '@/entities/usage-analytics'
-import { byteLabel, readableBytes, sharePercent, subscriptionStates } from '../model/traffic-ranking'
-import { useTrafficRanking } from '../model/use-traffic-ranking'
-import { RankingCoverage, RankingHistory } from './traffic-ranking-history'
+import { compactUuidLabel } from '@/shared/lib/compact-identifier'
+import { useTranslation } from 'react-i18next'
+import { X } from 'lucide-react'
+import type { RankingFilters, TrafficRanking } from '@/entities/usage-analytics'
+import { useAnalyticsPreferences } from '../model/use-statistics-model'
+import { palette } from '../model/analytics-view'
+import { rankingError, useTrafficRanking, useTrafficHistory, type TrafficScope } from '../model/use-traffic-ranking'
+import { RankingHistory } from './traffic-ranking-history'
+import { TrafficRows, type RowActions } from './traffic-rows'
+import { Pages } from './node-traffic'
 
-type View = { filters: RankingFilters; hidden: RankingExclusions; now: number; revision: number; onHourly: () => void; toggle: (group: TrafficGroupBy, id: string) => void; focus: (group: TrafficGroupBy, id: string) => void }
-type Props = View & { parent?: string }
-function PageButtons({ offset, more, move }: { offset: number; more: boolean; move: (offset: number) => void }) {
-  if (!offset && !more) return null
-  return <nav aria-label="Страницы рейтинга" className="flex items-center gap-2 text-sm">
-    <Button size="sm" variant="outline" disabled={!offset} onClick={() => move(Math.max(0, offset - RANKING_PAGE_SIZE))}>Назад</Button>
-    <span>Страница {1 + offset / RANKING_PAGE_SIZE}</span>
-    <Button size="sm" variant="outline" disabled={!more} onClick={() => move(offset + RANKING_PAGE_SIZE)}>Далее</Button>
-  </nav>
+type Selected = { id: string; label: string }
+type Props = Omit<RowActions, 'compare' | 'selected'> & { lines: boolean; setLines: (lines: boolean) => void; scope: TrafficScope; patch: (change: Partial<RankingFilters>) => void }
+
+function useSeries(selected: Selected[]) {
+  const { colorOf, settings, setSettings } = useAnalyticsPreferences(true)
+  const used = new Set<string>()
+  const comparisons = selected.map(item => {
+    const preferred = colorOf(item.id)
+    const color = settings.colors[item.id] || (!used.has(preferred) ? preferred : palette.find(c => !used.has(c)) ?? preferred)
+    used.add(color)
+    return { ...item, color }
+  })
+  const recolor = (id: string, value: string) => setSettings(old => ({ ...old, colors: { ...old.colors, [id]: value } }))
+  return { comparisons, recolor }
 }
 
-function Amounts({ upload, download, total_bytes }: { upload: string; download: string; total_bytes: string }) {
-  return <p className="flex flex-wrap gap-x-4 text-sm">
-    <span title={byteLabel(total_bytes)}>Всего: <b>{readableBytes(total_bytes)}</b></span>
-    <span title={byteLabel(upload)}>Отправлено: {readableBytes(upload)}</span>
-    <span title={byteLabel(download)}>Получено: {readableBytes(download)}</span>
-  </p>
+type SeriesProps = { selected: Selected[]; toggleSeries: (item: Selected) => void }
+function Report({ scope, data, patch, selected, toggleSeries, lines, setLines, ...actions }: Props & { data: TrafficRanking } & SeriesProps) {
+  const { t, i18n } = useTranslation()
+  const { comparisons, recolor } = useSeries(selected)
+  const { compare, history, waiting, error } = useTrafficHistory(scope, data, comparisons)
+  const group = scope.filters.group
+  return <>
+    {!!selected.length && <div className="flex flex-wrap items-center gap-2 text-sm">
+      {t('trafficView.compare')}
+      {comparisons.map(item => <div key={item.id} className="flex max-w-full items-center gap-1 rounded-lg border px-2 py-1">
+        <input type="color" className="h-6 w-5 shrink-0 cursor-pointer bg-transparent" value={item.color}
+          aria-label={t('statisticsSections.archiveColor', { name: item.label })} onChange={e => recolor(item.id, e.target.value)} />
+        <button type="button" className="flex min-w-0 items-center gap-2" onClick={() => toggleSeries(item)}>
+          <span className="truncate" title={item.label}>{compactUuidLabel(item.label)}</span><X className="size-3 shrink-0" />
+        </button>
+      </div>)}
+    </div>}
+    {error && <p role="alert">{t('serverStats.error')}</p>}
+    {waiting && <p role="status">{t('trafficView.loading')}</p>}
+    {!data.start && history.start && <p className="text-xs text-muted-foreground">{t('trafficView.window')} {new Date(history.start).toLocaleDateString(i18n.language)} — {history.end && new Date(Date.parse(history.end) - 1).toLocaleDateString(i18n.language)}</p>}
+    <RankingHistory changePeriod={scope.filters.span === 'all' ? undefined : period => patch({ period })} lines={lines} setLines={setLines} onDay={(start, end) => patch({ span: 'custom', period: 'hour', start, end })}
+      data={data} history={history} compare={compare} now={scope.now} metric={scope.filters.metric} select={metric => patch({ metric })} />
+    {!scope.filters.peer && <div className="min-w-0 border-t pt-4">
+      <h3 className="mb-2 text-sm font-semibold">{t(group === 'node' ? 'statisticsSections.nodesDirectory' : 'serverStats.subscriptions')} · {data.total_groups}</h3>
+      <TrafficRows focusPeer={patch} data={data} scope={scope} {...actions} selected={selected} compare={toggleSeries} />
+    </div>}
+  </>
 }
 
-function TrafficRow({ row, ceiling, view, group, drill }: { row: TrafficRankingRow; ceiling: string; view: View; group: TrafficGroupBy; drill: boolean }) {
-  const [expanded, setExpanded] = useState(false)
-  const name = row.name || row.id
-  const hidden = view.hidden[group].includes(row.id)
-  return <li className="min-w-0 space-y-2 rounded border p-3">
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      {drill ? <button className="min-w-0 break-all text-left font-medium underline" type="button" aria-expanded={expanded}
-        aria-label={'Раскрыть: ' + name} onClick={() => setExpanded(!expanded)}>{name}</button> :
-        <span className="min-w-0 break-all font-medium">{name}</span>}
-      <div className="flex items-center gap-2">
-      <button type="button" className="text-xs underline" onClick={() => view.focus(group, row.id)}>Фильтр по строке</button>
-      <button type="button" className="text-xs underline" disabled={!hidden && view.hidden[group].length >= RANKING_MAX_EXCLUDED} onClick={() => view.toggle(group, row.id)}>{hidden ? 'Вернуть' : 'Скрыть'}</button>
-      </div>
-    </div>
-    {row.name && row.name !== row.id && <p className="break-all font-mono text-xs text-muted-foreground">{row.id}</p>}
-    {group === 'subscription' && <p className="text-xs">{subscriptionStates[row.status ?? ''] || 'Текущий статус неизвестен'}</p>}
-    <Amounts {...row} />
-    <div aria-hidden="true" className="h-1 rounded bg-muted"><div className="h-full rounded bg-primary"
-      style={{ width: sharePercent(row[view.filters.metric], ceiling) + '%' }} /></div>
-    {drill && expanded && <div className="border-l-2 pl-3"><RankingResults {...view} parent={row.id} /></div>}
-  </li>
-}
-
-function LoadedRows({ view, data, parent }: { view: View; data: TrafficRanking; parent?: string }) {
-  const group = parent ? oppositeTrafficGroup(view.filters.group) : view.filters.group
-  const caption = group === 'subscription' ? 'Подписки' : 'Ноды'
-  const ceiling = { upload: data.total_upload, download: data.total_download, total_bytes: data.total_bytes }[view.filters.metric]
-  return <div className="min-w-0 space-y-3">
-    <h3 className="text-sm font-semibold">{caption} · {data.total_groups.toLocaleString('ru-RU')}</h3>
-    <RankingCoverage data={data} />
-    {data.sample_count > 0 && <><Amounts upload={data.total_upload} download={data.total_download} total_bytes={data.total_bytes} />
-      <RankingHistory data={data} metric={view.filters.metric} now={view.now} onHourly={view.onHourly} /></>}
-    <ol className="space-y-2">{data.rows.map(row => <TrafficRow key={row.id} row={row} group={group} view={view} ceiling={ceiling} drill={!parent} />)}</ol>
+export function RankingResults({ scope, ...props }: Props) {
+  const { t } = useTranslation()
+  const [selected, setSelected] = useState<Selected[]>([])
+  const toggleSeries = (item: Selected) => setSelected(prev => prev.some(s => s.id === item.id)
+    ? prev.filter(s => s.id !== item.id) : [...prev, item])
+  const key = JSON.stringify([scope.filters, scope.hidden])
+  const [page, setPage] = useState({ key, offset: 0 })
+  const offset = page.key === key ? page.offset : 0
+  const { data, error, invalid } = useTrafficRanking(scope, offset)
+  if (invalid) return <p role="alert">{t('trafficView.invalid')}</p>
+  if (error) return <p role="alert">{t(rankingError(error))}</p>
+  if (!data) return <p role="status" className="py-16 text-center">{t('trafficView.loading')}</p>
+  if (!data.sample_count) return <div className="space-y-1 rounded-lg bg-muted/40 px-4 py-12 text-center">
+    <p role="status" className="font-medium">{t('serverStats.noTraffic')}</p>
+    <p className="text-sm text-muted-foreground">{t('trafficView.empty')}</p>
   </div>
-}
-
-export function RankingResults({ parent, ...view }: Props) {
-  const [offset, setOffset] = useState(0)
-  const query = rankingQuery(view.filters, view.hidden, offset, view.now, parent)
-  const result = useTrafficRanking(query, view.revision)
-  if (!query) return <p role="alert">Укажите границы UTC с точностью до часа: конец позже начала и не позже конца текущего часа, интервал не больше 366 дней.</p>
-  if (!result) return <p role="status">Загрузка статистики…</p>
-  if (result.error || !result.data) return <p role="alert" className="text-destructive">{result.error || 'Нет ответа от сервера.'}</p>
-  return <><LoadedRows data={result.data} view={view} parent={parent} />
-    <PageButtons offset={offset} more={result.data.has_more} move={setOffset} /></>
+  return <>
+    <Report scope={scope} data={data} selected={selected} toggleSeries={toggleSeries} {...props} />
+    <Pages more={data.has_more} offset={offset} move={value => setPage({ key, offset: value })} />
+  </>
 }

@@ -6,11 +6,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import insert
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.blazecore_usage import adapters as usage
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_profiles, node_agent_registrations
+from tests.database import isolated_engine
 
 NODE_UUID = "7e5ead61-a9aa-46e6-927f-d399f99dcce0"
 SUBSCRIPTION_UUID = "30a749c6-53f2-4c94-8d7c-52d9aa105aaa"
@@ -31,7 +31,7 @@ GRANT = {
 async def test_native_profile_requires_confirmed_revision_not_direct_ports(
     tmp_path, monkeypatch, ports, status, applied, eligible,
 ):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'blaze-usage.db'}")
+    engine = isolated_engine()
     now, epoch = datetime.now(UTC), str(uuid4())
     try:
         async with engine.begin() as conn:

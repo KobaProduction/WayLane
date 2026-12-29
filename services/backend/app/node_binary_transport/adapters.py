@@ -13,7 +13,6 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
-from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError as SQLiteOperationalError
 
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict, ParseDict
@@ -41,6 +40,7 @@ from app.blazecore_control.domain.release import (
 )
 from app.blazecore_grants.application import RENEW_SECONDS, BlazeSyncAttempt, BlazeSyncKey
 from app.blazecore_native_gate.adapters.document import BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY
+from app.blazecore_peer_usage.domain import PeerReceipt, confirmed_samples
 from app.blazecore_profile.adapters import document_profile_payload, mark_profile_error, profile_payload
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY
 from app.blazecore_replacement.adapters import SqlReplacement
@@ -78,7 +78,7 @@ from app.core_configs_catalog.adapters.wireguard_inventory import (
 )
 from app.core_runtime.adapters import connections, node_commands as core_commands, switching
 from app.core_wireguard_deployment.adapters import SqlWireGuardSubnetInventory
-from app.core_wireguard_deployment.domain import PEER_CAPABILITY, PEER_REPORT_TTL
+from app.core_wireguard_deployment.domain import PEER_CAPABILITY, PEER_REPORT_TTL, PEER_USAGE
 from app.db.base import SessionLocal
 from app.db.core_occupancy import power_in_flight, switching as switch_pending
 from app.db.crud.wireguard import reconcile_wireguard_subnets
@@ -181,9 +181,6 @@ def _retryable_xray_preparation_error(error: Exception, dialect: str) -> bool:
     if dialect == "postgresql":
         state = getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)
         return state in {"40001", "40P01", "55P03"}
-    if dialect == "sqlite" and isinstance(error.orig, SQLiteOperationalError):
-        code = getattr(error.orig, "sqlite_errorcode", None)
-        return isinstance(code, int) and (code & 0xFF) in {SQLITE_BUSY, SQLITE_LOCKED}
     return False
 
 
@@ -216,9 +213,11 @@ def _xray_pin_payload(xray) -> dict[str, str]:
 
 
 SERVER_CAPABILITIES = [
+    "node.cpu-usage.v1",
+    core_commands.outbound_latency.CAPABILITY,
     PRIVATE_TLS_CAPABILITY,
     connections.CAPABILITY,
-    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, PEER_CAPABILITY, SCOPED_USAGE,
+    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, PEER_CAPABILITY, SCOPED_USAGE, PEER_USAGE,
     core_commands.CAPABILITY, core_commands.PROGRESS, core_commands.POWER, core_commands.PREPARE,
     core_commands.PREPARE_CONFIG, PULL_CAPABILITY, AGENT_PULL_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
     BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE,
@@ -283,6 +282,7 @@ class AgentBinarySession:
         self._blaze_sync: BlazeSyncAttempt | None = None
         self._scope_attempts: dict[str, BlazeSyncAttempt] = {}
         self._peer_attempt: BlazeSyncAttempt | None = None
+        self._peer_receipt: PeerReceipt | None = None
         self._blaze_retired_epochs: set[str] = set()
         self._blaze_profile_sent: tuple[int, int, str] | None = None
         self._plan_sent: str | None = None
@@ -517,6 +517,10 @@ class AgentBinarySession:
     def _require_report_capabilities(self, report):
         if (report.peer_sync_id or report.peer_document_revision) and PEER_CAPABILITY not in self._session_capabilities:
             raise ValueError("Tunnel access was not negotiated")
+        if (report.peer_traffic_ready or report.peer_usage is not None or report.peer_usage_gap) and PEER_USAGE not in self._session_capabilities:
+            raise ValueError("Tunnel usage was not negotiated")
+        if report.peer_usage_gap:
+            logger.warning("Incomplete BlazeCore tunnel traffic for Node %s", self.node_uuid)
         if report.scopes is not None and TAGGED_CAPABILITY not in self._session_capabilities:
             raise ValueError("Inbound access was not negotiated")
         if any(s.usage for s in (report.scopes or {}).values()) and SCOPED_USAGE not in self._session_capabilities:
@@ -525,9 +529,15 @@ class AgentBinarySession:
     async def _record_current_blaze_access(self, generation: int, report: BlazeAccessReport) -> bool:
         try:
             async with SessionLocal() as db:
-                return await record_blaze_report(
+                samples = confirmed_samples(self._peer_receipt, generation, report)
+                accepted = await record_blaze_report(
                     db, self.node_uuid, generation, report, session=self._session_id, verify_scopes=self._verified_scopes,
+                    peer_samples=samples, on_usage=registration_changed,
                 )
+                if (accepted and self._peer_receipt and samples is not None
+                        and str(report.peer_sync_id) == self._peer_receipt.sync_id):
+                    self._peer_receipt.retired.clear()
+                return accepted
         except (SQLAlchemyError, BlazeAccountingError) as exc:
             # A failed optional diagnostic/accounting write must stop lease renewal,
             # not terminate otherwise healthy control.
@@ -895,6 +905,8 @@ class AgentBinarySession:
             if revision is None:
                 return
             grants = await tunnel_grants(db, profile, datetime.now(UTC))
+            if grants and not report.can_meter_peers:
+                return
             await db.commit()
         if self._blaze_report is current and grants is not None:
             await self._send_tunnel_peers(generation, report, revision, grants)
@@ -916,12 +928,17 @@ class AgentBinarySession:
         return revision
 
     async def _send_tunnel_peers(self, generation, report, revision, grants):
-        identities = [(g["inbound"], g["public_key"], g["allowed_ips"]) for g in grants]
+        identities = [(g["inbound"], g["public_key"], g["allowed_ips"], g.get("peer_id")) for g in grants]
         key = self._sync_key(generation, report, revision, identities)
         payload = {"profile_revision": revision, "peers": grants}
-        self._peer_attempt = await self._send_leases(
+        attempt = await self._send_leases(
             key, report, "peers", payload, self._peer_attempt, report.peer_sync_id,
         )
+        if attempt is not self._peer_attempt:
+            self._peer_attempt = attempt
+            self._peer_receipt = PeerReceipt.issued(
+                attempt.sync_id, generation, key.epoch, report.runtime_generation, revision, grants, self._peer_receipt, int(time.time()),
+            )
 
     async def _push_blaze_access(self) -> None:
         current = self._available_blaze_report({BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY})
@@ -1098,6 +1115,8 @@ class AgentBinarySession:
                 self._observe_power_at = time.monotonic() + 15
 
     async def _prepare_grant(self, db, row, request) -> bool:
+        if row["operation"] == "latency":
+            return core_commands.outbound_latency.CAPABILITY in self._session_capabilities
         if row["operation"] != "prepare":
             return True
         if core_commands.PREPARE not in self._session_capabilities:

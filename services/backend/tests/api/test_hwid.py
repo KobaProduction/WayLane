@@ -11,7 +11,7 @@ from app.db.crud.hwid import get_subscription_hwid_count, register_subscription_
 from app.db.models import Subscription, SubscriptionHWID
 from app.models.settings import HWIDSettings
 from app.settings import refresh_caches
-from tests.api import DATABASE_URL, IS_SQLITE, TestSession, client
+from tests.api import DATABASE_URL, TestSession, client
 from tests.api.helpers import (
     auth_headers,
     create_admin,
@@ -416,7 +416,7 @@ async def test_concurrent_registrations_respect_device_limit(access_token, activ
     user = active_subscription_factory()
     # Independent connections, so the parent-row lock is really contended.
     racing_engine = create_async_engine(
-        DATABASE_URL, poolclass=NullPool, connect_args={"timeout": 30} if IS_SQLITE else {}
+        DATABASE_URL, poolclass=NullPool
     )
     racing_session = async_sessionmaker(racing_engine, expire_on_commit=False)
 

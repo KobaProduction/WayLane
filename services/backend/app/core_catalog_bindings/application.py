@@ -79,7 +79,6 @@ async def attach[Recorded, Binding, Material](
     *,
     pin: bool,
 ) -> dict:
-    await ports.lock_for_write()
     preview = await preview_attach(ports, request)
     saved = await ports.load_document(request.config_id)
     if saved is None:
@@ -98,7 +97,6 @@ async def detach[Recorded, Binding, Material](
     revision: int,
     block_id: str,
 ) -> dict:
-    await ports.lock_for_write()
     saved = await ports.load_document(config_id)
     if saved is None or saved.revision != revision:
         raise BindingConflict("Saved Core changed; reload before detaching preset")

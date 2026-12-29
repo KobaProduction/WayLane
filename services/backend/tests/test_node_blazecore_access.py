@@ -12,7 +12,7 @@ from google.protobuf.json_format import MessageToDict
 from pydantic import ValidationError
 from sqlalchemy import create_engine, insert, inspect, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
@@ -30,7 +30,6 @@ from app.blazecore_usage.adapters import (
     remember_issued_grants,
 )
 from app.db.base import Base
-from app.db.crud.settings import write_blazecore_traffic_accounting
 from app.db.models import (
     Group,
     Settings,
@@ -46,7 +45,6 @@ from app.db.models import (
 )
 from app.db.subscription_reconcile import subscription_reconcile_state
 from app.models.blazecore_release import BlazeDesiredInput
-from app.models.settings import TrafficAccountingSettings
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import (
     BlazeGroupInput,
@@ -55,6 +53,7 @@ from app.routers.node_registry import (
     set_blazecore_access,
     set_desired_blazecore,
 )
+from tests.database import isolated_engine, isolated_url
 
 CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY]
 
@@ -100,7 +99,7 @@ async def test_scope_revocation_retries_until_ack_even_if_last_count_was_zero():
 
 @pytest.mark.asyncio
 async def test_scoped_accounting_accepted_lease_only(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'scoped.db'}")
+    engine = isolated_engine()
     node, subject, epoch = str(uuid4()), uuid4(), uuid4()
     now = datetime.now(UTC)
     expiry = str(int(now.timestamp()) + 90)
@@ -154,10 +153,8 @@ async def test_scoped_accounting_accepted_lease_only(tmp_path, monkeypatch):
             row = (await db.execute(select(node_agent_blazecore_usage_hours))).one()
             assert (row.uplink, row.downlink) == (30, 70)
             assert await db.scalar(select(Subscription.online_at)) is not None
-            await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=False))
-            assert await observe(130, 270) == 100
-            await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
-            assert await observe(150, 280) == 100
+            assert await observe(130, 270) == 140
+            assert await observe(150, 280) == 170
     finally:
         await engine.dispose()
 
@@ -188,7 +185,7 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
         node_uuid = uuid4()
         node = str(node_uuid)
         secret = f"wl_node_{node}_synthetic_only"
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/blaze-access.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -274,7 +271,7 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
                 await db.rollback()
                 visible = await set_blazecore_access(node_uuid, BlazeGroupInput(
                     expected_generation=1, group_id=group_id), db=db, _=object())
-                assert visible["group_id"] == group_id and visible["billing"] is False
+                assert visible["group_id"] == group_id
             sync = await next_sync(session)
             assert sync["epoch"] == str(epoch) and sync["revision"] == "0"
             grants = {g["subscription_uuid"]: g for g in sync["grants"]}
@@ -295,7 +292,7 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
             assert session.outgoing.empty(), "confirmed unchanged leases must not churn revisions"
             async with sessions() as db:
                 visible = await get_blazecore_usage(node_uuid, db=db, _=object())
-                assert visible["billing"] is False and len(visible["items"]) == 2
+                assert len(visible["items"]) == 2
                 by_subject = {r["subscription_uuid"]: r for r in visible["items"]}
                 assert by_subject[paid_uuid]["uplink"] == "18446744073709551615"
                 assert by_subject[paid_uuid]["downlink"] == "9007199254740993"
@@ -400,7 +397,7 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_blaze_verified_quota_crossing_commits_the_same_durable_intent(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'blaze-billing.db').as_posix()}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     node = str(uuid4())
     subject, epoch, sync = uuid4(), uuid4(), uuid4()
@@ -438,7 +435,6 @@ async def test_blaze_verified_quota_crossing_commits_the_same_durable_intent(tmp
             )
             expiry = grants[0]["expires_at"]
             await db.commit()
-            await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
 
         def report(up, down):
             payload = access_payload(epoch, "1", [sample(subject, expiry, str(up), str(down))])
@@ -472,7 +468,7 @@ def test_blaze_access_migration_is_additive(tmp_path):
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    engine = create_engine(f"sqlite:///{tmp_path}/migration.db")
+    engine = create_engine(isolated_url(sync=True))
     try:
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE node_agent_registrations (node_uuid VARCHAR(36) PRIMARY KEY)")

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, literal, select
-from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.dialects import mysql, postgresql
 
 from app.db.crud.general import (
     _build_trunc_expression,
@@ -11,6 +11,7 @@ from app.db.crud.general import (
     get_complete_period_start_for_filter,
 )
 from app.models.stats import Period
+from tests.database import isolated_url
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
@@ -25,18 +26,19 @@ def _dialect_session(dialect):
 def test_truncation_groups_in_target_time_before_formatting(dialect, timezone_function):
     at = datetime(2026, 12, 31, 23, tzinfo=TEHRAN)
     db = _dialect_session(dialect)
-    expression = _build_trunc_expression(db, Period.day, literal("2026-12-31 21:15:00"), at)
+    expression = _build_trunc_expression(db, Period.day, literal(datetime(2026, 12, 31, 21, 15, tzinfo=UTC)), at)
     compiled = expression.compile(dialect=dialect)
     assert timezone_function in str(compiled)
-    assert "+03:30" in compiled.params.values()
+    expected = timedelta(hours=3, minutes=30) if dialect.name == "postgresql" else "+03:30"
+    assert expected in compiled.params.values()
 
 
-def test_sqlite_wall_clock_grouping_crosses_utc_date():
-    source = literal("2026-12-31 21:15:00")
+def test_timescale_wall_clock_grouping_crosses_utc_date():
+    source = literal(datetime(2026, 12, 31, 21, 15, tzinfo=UTC))
     at = datetime(2026, 12, 31, 23, tzinfo=TEHRAN)
-    expr = _build_trunc_expression(_dialect_session(sqlite.dialect()), Period.day, source, at)
-    with create_engine("sqlite://").connect() as conn:
-        assert conn.scalar(select(expr)) == "2027-01-01 00:00:00"
+    expr = _build_trunc_expression(_dialect_session(postgresql.dialect()), Period.day, source, at)
+    with create_engine(isolated_url(sync=True)).connect() as conn:
+        assert conn.scalar(select(expr)) == datetime(2027, 1, 1)
 
 
 @pytest.mark.parametrize(
@@ -48,7 +50,7 @@ def test_sqlite_wall_clock_grouping_crosses_utc_date():
     ],
 )
 def test_complete_period_filter_uses_local_boundary_converted_to_utc(local, period, boundary):
-    assert get_complete_period_start_for_filter(local, period) == boundary
+    assert get_complete_period_start_for_filter(local, period) == boundary.replace(tzinfo=UTC)
 
 
 @pytest.mark.parametrize("value", ["2026-12-31 00:00:00", datetime(2026, 12, 31, tzinfo=UTC)])

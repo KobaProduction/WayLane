@@ -1,7 +1,8 @@
+from tests.database import isolated_engine
+
 """Binary WebSocket Node control regressions (no secrets logged)."""
 import asyncio
 from datetime import UTC, datetime, timedelta
-from sqlite3 import SQLITE_BUSY, SQLITE_ERROR, SQLITE_LOCKED, OperationalError as SQLiteOperationalError
 from types import SimpleNamespace
 
 import pytest
@@ -49,7 +50,7 @@ async def seed(sessions):
 @pytest.fixture
 def runtime(tmp_path, monkeypatch, request):
     pool = {"pool_size": 1, "max_overflow": 0, "pool_timeout": 1} if getattr(request, "param", False) else {}
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "binary-control.db"), **pool)
+    engine = isolated_engine()
     async def startup():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -57,8 +58,11 @@ def runtime(tmp_path, monkeypatch, request):
     factory=async_sessionmaker(engine,expire_on_commit=False)
     monkeypatch.setattr(control,"SessionLocal",factory)
     node=asyncio.run(seed(factory))
-    yield node,factory
-    asyncio.run(engine.dispose())
+    if pool:
+        engine = create_async_engine(engine.url, **pool)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(control, "SessionLocal", factory)
+    yield node, factory
 
 
 def test_protobuf_schema_exposes_binary_envelope_without_grpc_rpc():
@@ -153,9 +157,9 @@ def test_websocket_only_binary_protobuf_frames_and_desired_state(runtime):
     assert row["applied_generation"] == 1 and row["runtime_status"] == "running"
 
 
-def _sqlite_preparation_error(code: int, diagnostic: str = "synthetic storage diagnostic") -> OperationalError:
-    original = SQLiteOperationalError(diagnostic)
-    original.sqlite_errorcode = code
+def _storage_error(code: str, diagnostic: str = "synthetic storage diagnostic") -> OperationalError:
+    original = RuntimeError(diagnostic)
+    original.sqlstate = code
     return OperationalError(None, None, original)
 
 
@@ -168,12 +172,7 @@ def test_xray_preparation_retry_uses_only_typed_known_storage_failures():
         DBAPIError(None, None, RuntimeError(), connection_invalidated=True), "postgresql",
     )
     assert control._retryable_xray_preparation_error(OperationalError(None, None, DriverError()), "postgresql")
-    assert not control._retryable_xray_preparation_error(OperationalError(None, None, DriverError()), "sqlite")
-    assert control._retryable_xray_preparation_error(_sqlite_preparation_error(SQLITE_BUSY), "sqlite")
-    assert control._retryable_xray_preparation_error(_sqlite_preparation_error(SQLITE_LOCKED | 0x100), "sqlite")
-    assert not control._retryable_xray_preparation_error(_sqlite_preparation_error(SQLITE_ERROR), "sqlite")
-    assert not control._retryable_xray_preparation_error(OperationalError(None, None, RuntimeError("database is locked")), "sqlite")
-    assert not control._retryable_xray_preparation_error(ValueError("invalid native config"), "sqlite")
+    assert not control._retryable_xray_preparation_error(ValueError("invalid native config"), "postgresql")
 
 
 @pytest.mark.parametrize(
@@ -219,7 +218,7 @@ def test_wss_pre_enqueue_sql_retry_is_bounded_and_reads_fresh_state(runtime, out
             self.generation = desired.generation
             attempts.append(self.generation)
             if len(attempts) == 1 or outcome == "exhausted":
-                raise _sqlite_preparation_error(SQLITE_BUSY)
+                raise _storage_error("40001")
             if self.generation == 1 and outcome == "newer_during_retry":
                 await set_generation(2)
             if self.generation == 1 and outcome == "revoked_during_retry":
@@ -270,7 +269,13 @@ def test_wss_pre_enqueue_sql_retry_is_bounded_and_reads_fresh_state(runtime, out
         await agent.push_desired()
         assert attempts == earlier_attempts and agent.outgoing.empty()
 
-    asyncio.run(scenario())
+    async def exercise():
+        try:
+            await scenario()
+        finally:
+            await sessions.kw["bind"].dispose()
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("unknown_sql", [False, True], ids=["invalid-material", "unknown-storage-error"])
@@ -290,7 +295,7 @@ def test_wss_injected_xray_exchange_preserves_generation_and_sanitizes_failure(r
             calls.append(("config", self.generation))
             if self.generation == 1:
                 if unknown_sql:
-                    raise _sqlite_preparation_error(SQLITE_ERROR, private_error)
+                    raise _storage_error("42601", private_error)
                 raise ValueError(private_error)
             return {"inbounds": [{"tag": "rendered"}]}
 

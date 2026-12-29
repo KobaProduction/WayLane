@@ -3,8 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_ordering.application import CoreOrdering
 from app.core_ordering.domain import CoreOrderPosition
-from app.db.base import begin_immediate_if_sqlite
-from app.db.editor_history import remember, stage_sqlite_cascade
+from app.db.editor_history import remember
 from app.db.models import CoreConfig, CoreType, Node
 from app.models.core import (
     CoreCreate,
@@ -45,7 +44,7 @@ async def get_core_config_by_id(db: AsyncSession, core_id: int) -> CoreConfig | 
 
 
 async def create_core_config(
-    db: AsyncSession, core_config: CoreCreate, *, inventory_write_started: bool = False,
+    db: AsyncSession, core_config: CoreCreate,
 ) -> CoreConfig:
     """
     Creates a new core configuration in the database.
@@ -57,8 +56,6 @@ async def create_core_config(
     Returns:
         CoreConfig: The newly created CoreConfig object.
     """
-    if not inventory_write_started:
-        await begin_immediate_if_sqlite(db)
     next_sort_order = (await db.execute(select(func.coalesce(func.max(CoreConfig.sort_order), -1) + 1))).scalar_one()
     db_core_config = CoreConfig(
         name=core_config.name,
@@ -76,13 +73,6 @@ async def create_core_config(
 
 class CoreRevisionConflict(Exception):
     """The saved configuration changed since the editor loaded it."""
-
-
-async def begin_core_projection_command(db: AsyncSession) -> None:
-    """Start a projection command after authentication and before any command writes."""
-    if db.bind is not None and db.bind.dialect.name == "sqlite" and (db.new or db.dirty or db.deleted):
-        raise RuntimeError("Core projection must start before staging writes")
-    await begin_immediate_if_sqlite(db)
 
 
 async def lock_core_config_for_projection(
@@ -141,7 +131,6 @@ async def modify_core_config(
 
 
 async def lock_deletion_selection(db: AsyncSession, core_ids: list[int]) -> list[CoreConfig]:
-    await begin_core_projection_command(db)
     query = (
         select(CoreConfig)
         .where(CoreConfig.id.in_(core_ids), active_numeric_cores())
@@ -254,7 +243,6 @@ class _SqlCoreOrderStore:
         self.db = db
 
     async def lock(self, ordered_ids: list[int]) -> list[int]:
-        await begin_immediate_if_sqlite(self.db)
         result = await self.db.execute(
             select(CoreConfig.id)
             .where(CoreConfig.id.in_(ordered_ids), active_numeric_cores())
@@ -299,7 +287,6 @@ async def remove_cores(db: AsyncSession, core_ids: list[int]) -> None:
         return
 
     await db.execute(update(Node).where(Node.core_config_id.in_(core_ids)).values(core_config_id=None))
-    await stage_sqlite_cascade(db, xray_ids=core_ids)
     statement = delete(CoreConfig).where(
         CoreConfig.id.in_(core_ids), active_numeric_cores(), CoreConfig.archived_at.is_(None),
     ).returning(CoreConfig.id)

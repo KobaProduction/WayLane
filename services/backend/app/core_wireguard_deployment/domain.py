@@ -23,6 +23,7 @@ class WireGuardPoolUsage:
 MAX_PEERS = 4096
 PEER_REPORT_TTL = 35
 PEER_CAPABILITY = "blazecore.wireguard-peers.v2"
+PEER_USAGE = "blazecore.peer-usage.v1"
 
 
 def static_peer_routes(peers, field: str) -> list[str]:

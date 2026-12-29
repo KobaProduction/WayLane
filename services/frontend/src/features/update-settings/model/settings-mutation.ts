@@ -1,6 +1,6 @@
 import type { SettingsSchema } from '@/shared/api/generated'
 
-export type SettingsSection = 'general' | 'trafficAccounting' | 'webhook' | 'cleanup' | 'theme'
+export type SettingsSection = 'general' | 'webhook' | 'cleanup' | 'theme'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

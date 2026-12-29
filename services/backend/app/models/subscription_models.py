@@ -343,7 +343,14 @@ class SubscriptionUpdateChart(StatList):
     stats: list[SubscriptionUpdateChartStat] = Field(default_factory=list)
 
 
+class DeviceTunnelTraffic(BaseModel):
+    upload: str
+    download: str
+    peers: int
+
+
 class SubscriptionHWIDResponse(BaseModel):
+    tunnel_traffic: DeviceTunnelTraffic | None = None
     wireguard_addresses: list[str] = Field(default_factory=list)
     wireguard_public_key: str | None = None
     id: int

@@ -1,4 +1,4 @@
-"""The subscription-update cleanup keeps each user's newest updates with one statement of fixed size. Runs on SQLite
+"""The subscription-update cleanup keeps each user's newest updates with one statement of fixed size. Runs on TimescaleDB
 by default and on PostgreSQL/MySQL/MariaDB with TEST_FROM=github."""
 
 from __future__ import annotations

@@ -50,7 +50,7 @@ type peerTarget struct {
 	id     string
 	static peerKeys
 	owned  peerKeys
-	want   map[string][]string
+	want   map[string]peerEntry
 }
 
 func peerTargets(raw []byte, servers []peerServer, owners peerOwners, peers []blazePeer) ([]peerTarget, error) {
@@ -82,12 +82,12 @@ func peerTargets(raw []byte, servers []peerServer, owners peerOwners, peers []bl
 		if err != nil {
 			return nil, err
 		}
-		target := peerTarget{server.ID, maps.Clone(pool.keys), owned, map[string][]string{}}
+		target := peerTarget{server.ID, maps.Clone(pool.keys), owned, map[string]peerEntry{}}
 		for _, peer := range pending {
 			if err := pool.add(peer); err != nil {
 				return nil, err
 			}
-			target.want[peer.Public] = peer.Addresses
+			target.want[peer.Public] = peerEntry{peer.peerLabels, peer.Public, peer.Addresses}
 		}
 		targets = append(targets, target)
 		delete(requested, server.Tag)

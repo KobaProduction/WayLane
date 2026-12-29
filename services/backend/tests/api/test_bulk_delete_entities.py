@@ -223,7 +223,6 @@ def test_bulk_delete_admins_removes_passkeys_challenges_and_reminders(access_tok
         assert count_admin_auth_rows(admin["id"]) == {"passkeys": 0, "challenges": 0, "reminders": 0}
         assert get_passkey_admin_id(credential_id) is None
 
-        # SQLite can hand the freed id to the next admin; it must not inherit the deleted admin's passkey.
         replacement = create_admin(access_token)
         assert count_admin_auth_rows(replacement["id"]) == {"passkeys": 0, "challenges": 0, "reminders": 0}
         listed = client.get(f"/api/admin/passkey/admins/{replacement['id']}", headers=auth_headers(access_token))

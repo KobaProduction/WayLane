@@ -33,7 +33,7 @@ async def install_native(name, port, address, *, private_key=None):
         await db.execute(insert(registrations).values(
             node_uuid=node, secret_hash=uuid4().hex, display_name=name, status="approved",
             agent_version="test", capabilities=sorted(PEER_CAPABILITIES), created_at=now, last_seen_at=now,
-            peer_observation={"session": str(uuid4()), "at": now.timestamp(), "generation": 1,
+            peer_observation={"peer_traffic_ready": True, "session": str(uuid4()), "at": now.timestamp(), "generation": 1,
                               "epoch": epoch, "runtime_generation": "1"}))
         await db.execute(insert(desired).values(
             node_uuid=node, generation=1, applied_generation=1, action="deploy", runtime_status="running", updated_at=now,

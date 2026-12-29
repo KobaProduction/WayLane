@@ -5,7 +5,6 @@ from datetime import datetime
 import sqlalchemy as sa
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
@@ -42,10 +41,6 @@ async def mark_reconcile_intent(db: AsyncSession) -> None:
         stmt = postgres_insert(subscription_reconcile_state).values(id=1, requested_revision=1).on_conflict_do_update(
             index_elements=[subscription_reconcile_state.c.id], set_={"requested_revision": revision},
         )
-    elif dialect == "sqlite":
-        stmt = sqlite_insert(subscription_reconcile_state).values(id=1, requested_revision=1).on_conflict_do_update(
-            index_elements=[subscription_reconcile_state.c.id], set_={"requested_revision": revision},
-        )
     else:
         stmt = mysql_insert(subscription_reconcile_state).values(id=1, requested_revision=1).on_duplicate_key_update(
             requested_revision=revision,
@@ -64,8 +59,6 @@ async def lock_scoped_retry_ledger(db: AsyncSession) -> None:
     dialect = db.get_bind().dialect.name
     if dialect == "postgresql":
         create = postgres_insert(subscription_reconcile_state).values(id=1).on_conflict_do_nothing()
-    elif dialect == "sqlite":
-        create = sqlite_insert(subscription_reconcile_state).values(id=1).on_conflict_do_nothing()
     else:
         create = mysql_insert(subscription_reconcile_state).values(id=1)
         create = create.on_duplicate_key_update(id=subscription_reconcile_state.c.id)
@@ -79,14 +72,11 @@ def _scoped_retry_statement(nodes: sa.Select[tuple[str]], now: datetime, dialect
     deferred = subscription_reconcile_deferred
     scoped = nodes.subquery()
     due = sa.literal(now, type_=deferred.c.next_attempt_at.type)
-    # A WHERE clause avoids SQLite's INSERT..SELECT / ON CONFLICT ambiguity.
     candidates = sa.select(scoped.c.node_uuid, sa.literal(0), due).where(sa.true()).order_by(scoped.c.node_uuid)
     columns = ["node_uuid", "attempts", "next_attempt_at"]
     sooner = sa.case((deferred.c.next_attempt_at > due, due), else_=deferred.c.next_attempt_at)
     if dialect == "postgresql":
         statement = postgres_insert(deferred).from_select(columns, candidates)
-    elif dialect == "sqlite":
-        statement = sqlite_insert(deferred).from_select(columns, candidates)
     else:
         return mysql_insert(deferred).from_select(columns, candidates).on_duplicate_key_update(next_attempt_at=sooner)
     return statement.on_conflict_do_update(index_elements=[deferred.c.node_uuid], set_={"next_attempt_at": sooner})

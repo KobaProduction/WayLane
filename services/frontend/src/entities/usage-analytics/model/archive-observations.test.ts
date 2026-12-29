@@ -8,7 +8,7 @@ const rows: ArchiveHistoryRow[] = [
   { node_id: 2, node_name: 'Beta', period_start: '2026-03-01T05:00:00Z', total_bytes: 6, upload: null, download: null },
 ]
 
-test('archive axis treats offset-free SQLite and MariaDB buckets as UTC', () => {
+test('archive axis treats offset-free buckets as UTC', () => {
   const utc = Date.parse('2026-03-01T04:00:00Z')
   for (const value of ['2026-03-01 04:00:00', '2026-03-01T04:00:00', '2026-03-01 04:00:00+00:00']) {
     expect(archiveBucketTime(value)).toBe(utc)

@@ -5,7 +5,6 @@ from datetime import datetime
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_registrations, node_agent_xray_managed_inbounds
 from app.db.subscription_reconcile import (
     subscription_reconcile_deferred as deferred,
@@ -26,7 +25,6 @@ class SqlReconcileIntents:
         self.claimed: Sweep | None = None
 
     async def lock_sweep(self) -> Sweep | None:
-        await begin_immediate_if_sqlite(self.db)
         # One short SQL transaction across workers, not an in-memory lease.
         columns = (
             state.c.requested_revision, state.c.active_revision, state.c.completed_revision,

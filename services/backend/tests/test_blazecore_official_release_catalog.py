@@ -192,9 +192,7 @@ async def test_busy_gh_state_retries_cleanup_without_repeating_proof(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_locked_pending_official_generation_cannot_accept_a_legacy_shaped_report(tmp_path, monkeypatch):
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
+async def test_locked_pending_official_generation_cannot_accept_a_legacy_shaped_report(monkeypatch):
     from app.blazecore_control.domain.official import OFFICIAL_IMAGE_CAPABILITY
     from app.blazecore_control.domain.release import (
         BLAZE_CAPABILITY,
@@ -204,48 +202,43 @@ async def test_locked_pending_official_generation_cannot_accept_a_legacy_shaped_
     )
     from app.db.models import node_agent_blazecore_desired as desired
     from app.node_binary_transport import adapters as control
-    from tests.node_registry_fixture import node_http
+    from tests.node_registry_fixture import node_http_with_sessions
 
     caps = {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY}
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'node-http.db'}")
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(control, "SessionLocal", sessions)
     release = OfficialRelease(RELEASE.id, RELEASE.tag, SOURCE)
-    try:
-        async with node_http(tmp_path) as http:
-            registered = (await http.post("/api/node-registry/classic")).json()
-            node = registered["node_uuid"]
-            path = f"/api/node-registry/nodes/{node}/blazecore"
-            async with sessions() as db:
-                await db.execute(desired.insert().values(
-                    node_uuid=node, generation=5, applied_generation=4, action="deploy", image=IMAGE,
-                    config=encode_official_config(release), runtime_status="pending", updated_at=NOW,
-                ))
-                await db.commit()
-            session = control.AgentBinarySession(node, registered["node_token"])
-            session._session_capabilities = caps
-            # The generic delivery watermark alone must never authorize this canonical release.
-            session._last_sent_blaze_generation = 5
-            unsolicited = control.new_message("result", node, core_id=BLAZE_CORE_ID, generation=5, status="running")
-            await session._receive_result(unsolicited)
-            assert (await session.outgoing.get()).status == "stale"
-            pending = (await http.get(path)).json()
-            assert pending["status"] == "pending" and pending["applied_generation"] == 4
-            assert "reported_version" not in pending
+    async with node_http_with_sessions() as (http, sessions):
+        monkeypatch.setattr(control, "SessionLocal", sessions)
+        registered = (await http.post("/api/node-registry/classic")).json()
+        node = registered["node_uuid"]
+        path = f"/api/node-registry/nodes/{node}/blazecore"
+        async with sessions() as db:
+            await db.execute(desired.insert().values(
+                node_uuid=node, generation=5, applied_generation=4, action="deploy", image=IMAGE,
+                config=encode_official_config(release), runtime_status="pending", updated_at=NOW,
+            ))
+            await db.commit()
+        session = control.AgentBinarySession(node, registered["node_token"])
+        session._session_capabilities = caps
+        # The generic delivery watermark alone must never authorize this canonical release.
+        session._last_sent_blaze_generation = 5
+        unsolicited = control.new_message("result", node, core_id=BLAZE_CORE_ID, generation=5, status="running")
+        await session._receive_result(unsolicited)
+        assert (await session.outgoing.get()).status == "stale"
+        pending = (await http.get(path)).json()
+        assert pending["status"] == "pending" and pending["applied_generation"] == 4
+        assert "reported_version" not in pending
 
-            session._last_sent_blaze_generation = 0
-            async with sessions() as db:
-                await session._push_blaze_desired(db, caps)
-            outgoing = await session.outgoing.get()
-            assert outgoing.generation == 5 and outgoing.payload["version"] == "0.33"
-            measured = control.new_message("result", node, core_id=BLAZE_CORE_ID, generation=5, status="running",
-                                           payload={"image": IMAGE, "version": "0.33"})
-            await session._receive_result(measured)
-            assert (await session.outgoing.get()).status == "accepted"
-            running = (await http.get(path)).json()
-            assert (running["status"], running["applied_generation"], running["reported_version"]) == ("running", 5, "0.33")
-    finally:
-        await engine.dispose()
+        session._last_sent_blaze_generation = 0
+        async with sessions() as db:
+            await session._push_blaze_desired(db, caps)
+        outgoing = await session.outgoing.get()
+        assert outgoing.generation == 5 and outgoing.payload["version"] == "0.33"
+        measured = control.new_message("result", node, core_id=BLAZE_CORE_ID, generation=5, status="running",
+                                       payload={"image": IMAGE, "version": "0.33"})
+        await session._receive_result(measured)
+        assert (await session.outgoing.get()).status == "accepted"
+        running = (await http.get(path)).json()
+        assert (running["status"], running["applied_generation"], running["reported_version"]) == ("running", 5, "0.33")
 
 
 @pytest.mark.asyncio

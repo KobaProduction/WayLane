@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/shared/ui/accordion'
+import { compactUuidLabel } from '@/shared/lib/compact-identifier'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -31,8 +33,8 @@ function ArchiveWindow({ model }: { model: StatisticsModel }) {
   return <>
     <StatisticsSelect label={t('statisticsSections.period')} value={span} options={options} onChange={setSpan} />
     {span === 'custom' && <>
-      <StatisticsInput label={t('statisticsSections.fromUtc')} type="date" value={from} onChange={e => setFrom(e.target.value)} />
-      <StatisticsInput label={t('statisticsSections.toInclusiveUtc')} type="date" value={to} onChange={e => setTo(e.target.value)} />
+      <StatisticsInput label={t('statisticsSections.fromLocal')} type="date" value={from} onChange={e => setFrom(e.target.value)} />
+      <StatisticsInput label={t('statisticsSections.toInclusiveLocal')} type="date" value={to} onChange={e => setTo(e.target.value)} />
     </>}
   </>
 }
@@ -163,11 +165,11 @@ function SubscriptionArchiveGroups({ groups }: Pick<StatisticsModel, 'groups'>) 
   return <Accordion type="multiple" className="max-h-[34rem] overflow-auto">
     {groups.map(group => <AccordionItem key={group.id} value={group.id}>
       <AccordionTrigger className="gap-2">
-        <span className="flex min-w-0 flex-1 justify-between gap-3"><bdi className="break-all">{group.name}</bdi><span>{fmt(group.total)}</span></span>
+        <span className="flex min-w-0 flex-1 justify-between gap-3"><bdi className="break-all" title={group.name}>{compactUuidLabel(group.name)}</bdi><span>{fmt(group.total)}</span></span>
       </AccordionTrigger>
       <AccordionContent><Table><TableBody>
         {[...group.details].sort((a, b) => b.total - a.total).map(item => <TableRow key={item.id}>
-          <th scope="row" className="break-all px-2 py-1.5 text-start font-normal"><bdi>{item.name}</bdi></th>
+          <th scope="row" className="break-all px-2 py-1.5 text-start font-normal"><bdi title={item.name}>{compactUuidLabel(item.name)}</bdi></th>
           <TableCell className="text-end tabular-nums">{fmt(item.total)}</TableCell>
         </TableRow>)}
       </TableBody></Table></AccordionContent>
@@ -214,7 +216,7 @@ function DevicesReport({ model }: { model: StatisticsModel }) {
       <CardDescription>{t('statisticsSections.deviceObservationScope')}</CardDescription></CardHeader>
       <CardContent><Table containerClassName="max-h-80"><TableBody>
         {devices?.recent.map((row, index) => <TableRow key={row.subscription_uuid + ':' + index}>
-          <th scope="row" className="break-all px-2 py-1.5 text-start font-normal"><bdi>{row.subscription_uuid}</bdi>
+          <th scope="row" className="break-all px-2 py-1.5 text-start font-normal"><CompactIdentifier value={row.subscription_uuid} />
             <p className="text-xs text-muted-foreground">{[row.system, row.version, row.model].filter(Boolean).join(' / ')}</p></th>
           <TableCell className="text-end">{row.last_used_at ? new Date(row.last_used_at).toLocaleString() : t('nodes.workspace.unavailable')}</TableCell>
         </TableRow>)}

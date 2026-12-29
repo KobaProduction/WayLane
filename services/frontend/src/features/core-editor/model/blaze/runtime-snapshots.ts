@@ -22,7 +22,7 @@ export type NativeInboundRoute = {
   name: string
   protocol: string
   editable: boolean
-  mode: 'direct' | 'group' | 'unassigned' | 'custom' | 'anti-dpi-auto'
+  mode: 'block' | 'direct' | 'group' | 'unassigned' | 'custom' | 'anti-dpi-auto'
   group_name: string | null
   missing_group: boolean
 }

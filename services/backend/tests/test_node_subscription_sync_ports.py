@@ -40,7 +40,7 @@ def test_no_eligible_target_never_writes_or_commits():
         store.has_bindings.return_value = True
         store.lock_targets.return_value = []
         assert await enqueue_changes(store, commit=True, max_targets=256) == 0
-        assert store.mock_calls == [call.has_bindings(), call.begin(), call.lock_targets(257)]
+        assert store.mock_calls == [call.has_bindings(), call.lock_targets(257)]
 
     asyncio.run(run())
 
@@ -67,10 +67,9 @@ def test_one_queue_per_target_and_only_owner_commits(owns_transaction):
         store.lock_targets.return_value = [first, second]
         store.compare_and_enqueue.return_value = True
         assert await enqueue_changes(store, commit=owns_transaction, max_targets=3) == 2
-        outer = [call.begin()] if owns_transaction else []
         finish = [call.commit()] if owns_transaction else []
         assert store.mock_calls == [
-            call.has_bindings(), *outer, call.lock_targets(4),
+            call.has_bindings(), call.lock_targets(4),
             call.compare_and_enqueue(first, "update"), call.compare_and_enqueue(second, "reconfigure"), *finish,
         ]
 

@@ -30,7 +30,7 @@ def test_enable_managed_binding_and_queue_share_one_transaction():
             "inbound_tag": "group", "generation": 6, "status": "pending",
         }
         assert store.mock_calls == [
-            call.begin(), call.approved("node"), call.current("node"), call.wss("node"),
+            call.approved("node"), call.current("node"), call.wss("node"),
             call.inbound_registered("group"), call.inbound_tags("node"), call.add_inbound("node", "group"),
             call.queue("node", 6, None, expected_runtime_status="running"), call.commit(),
         ]
@@ -94,6 +94,7 @@ def test_inbound_identity_projection_never_returns_credentials():
         assert result == {"inbounds": [{"tag": "group", "protocol": "socks", "port": 1080,
                                         "security": None, "user_count": 1, "identities": ["tester"]}]}
         assert "do-not-return" not in repr(result)
-        store.begin.assert_not_awaited()
+        store.queue.assert_not_awaited()
+        store.commit.assert_not_awaited()
 
     asyncio.run(run())

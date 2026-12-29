@@ -18,10 +18,10 @@ describe('statistics query windows', () => {
     expect(boundedHistoryRange(new URLSearchParams(matrix), request.span, request.period)).toBeNull()
   })
 
-  test('honors selected UTC calendar days with an exclusive end at the next midnight', () => {
+  test('honors selected local calendar days with an exclusive end at the next midnight', () => {
     const range = analyticsRange('custom', '2026-02-01', '2026-02-02', now)
-    expect(range?.get('start')).toBe('2026-02-01T00:00:00.000Z')
-    expect(range?.get('end')).toBe('2026-02-03T00:00:00.000Z')
+    expect(range?.get('start')).toBe(new Date(2026, 1, 1).toISOString())
+    expect(range?.get('end')).toBe(new Date(2026, 1, 3).toISOString())
     for (const [from, to] of [['', '2026-02-01'], ['2026-02-31', '2026-03-01'], ['2026-02-04', '2026-02-02']]) {
       expect(analyticsRange('custom', from, to, now)).toBeNull()
     }

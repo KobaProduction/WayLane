@@ -19,8 +19,6 @@ from tests.api import TestSession, engine
 @pytest.mark.parametrize("reader", ["list", "counts", "stats"])
 @pytest.mark.parametrize("already_flushed", [False, True])
 async def test_subscription_reads_see_updates_after_request_snapshot(reader, already_flushed):
-    # SQLite may give this user the id of one an earlier test deleted, whose update rows (foreign keys are not enforced
-    # there) or still-queued buffer entries would then count as this user's: start from none.
     await sub_update_buffer.reset_user_sub_update_buffer()
     async with TestSession() as setup:
         user = Subscription(uuid=uuid4())
@@ -63,7 +61,6 @@ async def test_subscription_reads_see_updates_after_request_snapshot(reader, alr
     finally:
         await sub_update_buffer.flush_user_sub_updates()
         async with TestSession() as cleanup:
-            # The API SQLite test engine does not enable foreign-key cascades.
             await cleanup.execute(delete(SubscriptionUpdate).where(SubscriptionUpdate.subscription_uuid == subscription_uuid))
             await cleanup.execute(delete(Subscription).where(Subscription.uuid == subscription_uuid))
             await cleanup.commit()

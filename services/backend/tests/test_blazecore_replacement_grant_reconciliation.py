@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import insert, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.archive import ARCHIVE_LAUNCHER
 from app.blazecore_control.domain.release import (
@@ -26,6 +26,7 @@ from app.db.base import Base
 from app.db.models import node_agent_blazecore_usage as usage, node_agent_registrations as registrations
 from app.node_binary_transport import adapters as transport
 from app.node_binary_transport.adapters import AgentBinarySession, new_message
+from tests.database import isolated_engine
 
 NOW = datetime(2026, 12, 18, 19, 0, tzinfo=UTC)
 NODE = str(uuid4())
@@ -80,7 +81,7 @@ async def test_exact_receipt_omitted_revoked_and_extra_subjects_fail_closed(tmp_
         return BoundGrantProjection(BASELINE.group_id, GrantProjection(expected))
 
     monkeypatch.setattr(proof, "build_checked_blaze_grants", latest)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'exact-grants.db'}")
+    engine = isolated_engine()
     try:
         sessions = await _seeded_usage(engine)
         async with sessions() as db:

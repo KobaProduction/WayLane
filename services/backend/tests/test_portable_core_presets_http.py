@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_xhttp.adapters import XHTTPPublication, encode_xhttp_publications
 from app.core_configs_catalog.adapters.document import encode_source
@@ -29,6 +29,7 @@ from app.db.models import (
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers import composable_presets, core, core_presets, saved_core_configs
 from app.routers.authentication import get_current
+from tests.database import isolated_engine
 from tests.test_core_presets import core_example, fake_vless_pair, sample_private
 
 _BLOCKS = "/api/composable-presets"
@@ -58,7 +59,7 @@ async def _observe_only(*_args):
 async def _fixture(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(core_presets, "_refresh_core", _observe_only)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'portable.sqlite').as_posix()}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     actor = [AdminDetails(username="owner", role=AdminRoleData(is_owner=True))]
     application = _app(sessions, actor)

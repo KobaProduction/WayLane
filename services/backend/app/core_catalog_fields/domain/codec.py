@@ -126,11 +126,8 @@ def _source_inbound_routing(item: dict, document: dict, name: str) -> dict:
         item["listen"] = item.pop("address")
     if "routing" in item:
         return {"linked": True}
-    if "rules" not in item:
-        item["routing"] = "allow-all-direct"
-        return {}
-    meta = {}
-    policy = _policy(item.pop("rules"), document, name, meta)
+    meta = {} if "rules" in item else {"implicit_rules": True}
+    policy = _policy(item.pop("rules", []), document, name, meta)
     if name in document.get("routing", {}):
         raise ValueError("Duplicate named policy")
     document.setdefault("routing", {})[name] = policy
@@ -195,8 +192,12 @@ def _project_inbound(doc: dict, meta: dict, name: str, item: dict) -> dict:
     if "listen" in item:
         item["address"] = item.pop("listen")
     policy = item["routing"] if meta.get("linked") else item.pop("routing")
+    if meta.get("implicit_rules"):
+        return item
     if "rules" in meta:
         item["rules"] = _rules(doc, policy, meta)
+    elif not meta.get("linked"):
+        item["rules"] = _builtin_rules(policy)
     return item
 
 
@@ -285,6 +286,13 @@ def _import_outbound(name: str, item: dict) -> dict:
     return entry
 
 
+def _builtin_rules(policy: str) -> list[dict]:
+    rule = {"conditions": {"any_destination": True}, "action": "block"}
+    if policy == "allow-all-direct":
+        rule.update(action="allow", client_chain={"protocol": {"type": "direct"}})
+    return [rule]
+
+
 def _import_inbound(name: str, inbound: dict, inbounds: dict, policies: dict, sections: dict, used: set) -> dict:
     item = dict(inbound)
     if {"address", "name", "rules"} & item.keys():
@@ -293,9 +301,9 @@ def _import_inbound(name: str, inbound: dict, inbounds: dict, policies: dict, se
     if "listen" in item:
         item["address"] = item.pop("listen")
     policy = item.pop("routing", None)
-    if policy == "block-all":
-        item["rules"] = [{"conditions": {"any_destination": True}, "action": "block"}]
-    elif policy != "allow-all-direct":
+    if policy in ("block-all", "allow-all-direct"):
+        item["rules"] = _builtin_rules(policy)
+    else:
         _apply_imported_routing(item, name, policy, inbounds, policies, sections, used)
     return item
 

@@ -1,4 +1,4 @@
-"""Durable switches on isolated SQLite and PostgreSQL fixtures."""
+"""Durable switches on isolated TimescaleDB fixtures."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -8,7 +8,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import delete, insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.official import OfficialRelease, encode_official_config
 from app.core_configs_catalog.adapters.server_assignments import server_assignments
@@ -19,12 +19,13 @@ from app.node_core_results.adapters import SQLResultStore
 from app.node_core_results.application import accept_result
 from app.node_core_results.domain import CoreResult
 from app.routers.node_core_runtime_http import SwitchRequest, switch_core
+from tests.database import isolated_engine
 from tests.test_core_runtime_commands import artifact, complete, register, report, saved_blaze_target, stage_receipt
 
 
 @pytest_asyncio.fixture
 async def session(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/switch.db")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

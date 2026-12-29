@@ -1,6 +1,6 @@
 import asyncio
 
-from sqlalchemy import bindparam, delete, insert, select
+from sqlalchemy import bindparam, delete, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,8 +39,6 @@ async def upsert_inbounds(db: AsyncSession, inbound_tags: list[str]) -> dict[str
     elif dialect == "mysql":
         stmt = mysql_insert(ProxyInbound).values(tag=bindparam("tag"))
         stmt = stmt.on_duplicate_key_update(tag=ProxyInbound.tag)
-    else:  # SQLite
-        stmt = insert(ProxyInbound).values(tag=bindparam("tag")).prefix_with("OR IGNORE")
 
     # Execute upsert for all tags
     params = [{"tag": tag} for tag in unique_tags]

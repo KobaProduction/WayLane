@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.blazecore_control.domain.release import BLAZE_STABLE_IMAGE, blaze_pilot_config
@@ -26,6 +26,7 @@ from app.db.models import (
 from app.node_binary_transport.adapters import AgentBinarySession
 from app.routers import core_catalog_fields_http as native, tls_presets as routes
 from tests.core_editor_fixtures import modern_draft
+from tests.database import isolated_engine
 from tests.test_node_blazecore_swap import MODERN
 from tests.test_saved_blazecore_tls_pair_bindings import make_tls_pair, tls_listener
 
@@ -72,7 +73,7 @@ async def _document(db):
 @pytest.mark.parametrize(("mode", "disruptive"), [("patch", False), ("swap", True), ("swap", False)])
 async def test_certificate_rotation_checks_then_queues_only_the_deployed_pair(tmp_path, monkeypatch, mode, disruptive):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'renew.db'}")
+    engine = isolated_engine()
     node = str(uuid4())
     try:
         async with engine.begin() as conn:

@@ -9,6 +9,15 @@ test('subscription view keeps URL identity, sorted and deduplicated multi-group 
   expect(catalogApiQuery(filters)).toBe('limit=30&offset=60&sort=-used_traffic&uuid_search=aaaa-b&technical_status=disabled&group_ids=2&group_ids=4')
 })
 
+test('last traffic order survives navigation and reaches the API in both directions', () => {
+  for (const sort of ['-last_traffic_at', 'last_traffic_at'] as const) {
+    const params = new URLSearchParams()
+    const location = updateCatalogLocation(params, { ...readCatalogLocation(params), sort })
+    const query = new URLSearchParams(catalogApiQuery(readCatalogLocation(location)))
+    expect(query.get('sort')).toBe(sort)
+  }
+})
+
 test('inherited invalid URL filters never widen selected operator actions', () => {
   const filters = readCatalogLocation(new URLSearchParams('offset=-2&sort=note&status=unlisted&group=NaN&group=0&uuid=nope!'))
   expect(filters).toEqual({ offset: 0, sort: '-created_at', groups: [], uuid: '', status: '' })

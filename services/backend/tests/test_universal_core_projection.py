@@ -8,7 +8,7 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.composable_presets import adapters as presets
 from app.core_catalog_bindings.adapters import attach
@@ -37,6 +37,7 @@ from app.tls_material.adapters.vault import encrypt_private_key
 from app.xray_admission_projection.adapters import managed_inbound_tags
 from app.xray_control.domain import Deploy
 from app.xray_resources.adapters import materialize_node_xray_config
+from tests.database import isolated_engine
 from tests.test_saved_blazecore_tls_pair_bindings import make_tls_pair, tls_listener
 from tests.test_server_core_selection import confirm_xray_installation, member
 
@@ -90,7 +91,7 @@ def test_static_identity_never_becomes_a_group_slot(monkeypatch):
 @pytest_asyncio.fixture
 async def catalog(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'catalog.db'}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

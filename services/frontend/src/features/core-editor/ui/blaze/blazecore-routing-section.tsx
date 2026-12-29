@@ -71,12 +71,13 @@ function RouteTargetDialog(props: RouteDialogCommon & {
       <div className="space-y-3">
         <CoreEditorSelect label={tr('routeDestination')} placeholder={tr('routeChooseEgress')}
           value={target} onValueChange={setTarget} disabled={pending} options={[
+            { value: 'block', label: tr('nativeRuleBlock') },
             { value: 'direct', label: tr('routeDirect') },
             ...(graph?.groups ?? []).map(group => ({
               value: 'group:' + group.name, label: group.name + ' · ' + routeTargetLabel(group, tr),
             })),
           ]} />
-        <p className="text-xs text-muted-foreground">{selected.protocol.toUpperCase()} <ArrowRight className="inline size-3" /> {target === 'direct' ? 'DIRECT' : chosenGroup ? chosenGroup.name : tr('routeChooseEgress')}</p>
+        <p className="text-xs text-muted-foreground">{selected.protocol.toUpperCase()} <ArrowRight className="inline size-3" /> {target === 'block' ? tr('nativeRuleBlock') : target === 'direct' ? 'DIRECT' : chosenGroup ? chosenGroup.name : tr('routeChooseEgress')}</p>
         {selected.missing_group && <p role="alert" className="text-xs text-destructive">{tr('routeFormerGroupMissing')}</p>}
       </div>
     </CoreEditorFormDialog>
@@ -90,7 +91,7 @@ function RouteConfirmDialog({ confirm, setConfirm, stageRoute, tr, canSave, sele
         <AlertDialogHeader>
           <AlertDialogTitle>{tr('routeConfirmTitle')}</AlertDialogTitle>
           <AlertDialogDescription>
-            {tr('routeConfirmDescription', { source: selected?.name ?? '', destination: target === 'direct' ? 'DIRECT' : chosenGroup?.name ?? '' })}
+            {tr('routeConfirmDescription', { source: selected?.name ?? '', destination: target === 'block' ? tr('nativeRuleBlock') : target === 'direct' ? 'DIRECT' : chosenGroup?.name ?? '' })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel>{tr('groupCancel')}</AlertDialogCancel>
@@ -133,7 +134,7 @@ type RoutingSectionProps = {
   onStagePolicy: (change: BlazeEntryChange) => Promise<boolean>
   onStageRule: (change: BlazeRuleChange) => Promise<boolean>
   stagedRoutes: Record<string, BlazeRouteChange>
-  onStageRoute: (change: BlazeRouteChange, savedChoice: string) => Promise<boolean>
+  onStageRoute: (change: BlazeRouteChange, savedChoice?: string) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
   onNavigateOutbounds: () => void
 }
@@ -177,7 +178,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
     if (!body || (!savedRoute && !draftGraph)) return
     const accepted = await onStageRoute({
       name: selected.name, mode: body.mode, group_name: body.group_name ?? null,
-    }, savedRoute ? nativeRoutingChoice(savedRoute) : baseline)
+    }, savedRoute ? nativeRoutingChoice(savedRoute) : undefined)
     if (accepted) setSelected(null)
   }
 
@@ -200,7 +201,6 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
         getRowActions={row => !row.editable ? [{ key: 'inspect', label: tr('routeWhyDisabled'), onSelect: () => setInspection(row) }] : []}
         searchPlaceholder={tr('routeSearch')} emptyLabel={tr('routeEmpty')} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-sm">
-        {!graph.groups.length && !graph.inbounds.some(row => row.mode === 'anti-dpi-auto') && <span className="text-muted-foreground">{tr('routeNoGroups')}</span>}
         <Button type="button" variant="outline" size="sm" onClick={onNavigateOutbounds}>
           {tr('routeManageOutbounds')}
         </Button>

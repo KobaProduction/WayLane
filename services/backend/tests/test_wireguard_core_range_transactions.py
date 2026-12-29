@@ -9,7 +9,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.dialects import mysql
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core_mutation.adapters import command as operation
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair
@@ -19,6 +19,7 @@ from app.db.crud.wireguard import reconcile_wireguard_subnets, sync_users_alloca
 from app.db.models import CoreConfig, CoreType, Subscription, SubscriptionHWID, WireGuardSubnet
 from app.models.core import CoreCreate
 from app.routers import core as routes
+from tests.database import isolated_engine
 from tests.test_tls_preset_postgres import wait_for_lock
 from tests.wireguard_fixtures import xray_wireguard
 
@@ -97,10 +98,8 @@ async def _observe_while_command_is_pending(command, observation):
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wg-inventory.db'}")
+    engine = isolated_engine()
     try:
-        async with engine.connect() as conn:
-            await conn.execute(text("PRAGMA journal_mode=WAL"))
         await _tables(engine)
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
@@ -108,7 +107,7 @@ async def sessions(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_sqlite_guard_does_not_restart_the_callers_write_transaction(sessions):
+async def test_timescale_guard_does_not_restart_the_callers_write_transaction(sessions):
     async with sessions() as db:
         core = await _create(db, _plain("default"))
         assert core.id == 1
@@ -237,16 +236,11 @@ async def test_group_patch_waits_for_pool_before_locking_subscription(postgres_e
 
 
 @pytest.mark.asyncio
-async def test_sqlite_stale_snapshot_cannot_promote_or_lose_the_committed_range(sessions):
+async def test_read_committed_sees_concurrent_range_before_writing(sessions):
     async with sessions() as old, sessions() as current:
         await _create(current, _plain("default"))
-        await old.execute(text("BEGIN"))
         assert await _names(old) == {"default"}
         await _create(current, _wireguard("new", SHARED))
-        with pytest.raises(HTTPException, match="inventory is busy") as locked:
-            await _create(old, _wireguard("loser", PARTIAL))
-        assert locked.value.status_code == 409
-        assert not old.in_transaction()
         with pytest.raises(HTTPException, match="overlaps") as overlaps:
             await _create(old, _wireguard("loser", PARTIAL))
         assert overlaps.value.status_code == 400

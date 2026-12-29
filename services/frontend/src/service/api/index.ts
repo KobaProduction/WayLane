@@ -1647,6 +1647,8 @@ export const CatalogOrder = {
   '-expire_at': '-expire_at',
   used_traffic: 'used_traffic',
   '-used_traffic': '-used_traffic',
+  '-last_traffic_at': '-last_traffic_at',
+  last_traffic_at: 'last_traffic_at',
 } as const;
 
 export type MetadataEditorFormat = typeof MetadataEditorFormat[keyof typeof MetadataEditorFormat];
@@ -1960,6 +1962,12 @@ export interface DeviceEventSettings {
   allow_private_network?: boolean;
   webhook_enabled?: boolean;
   webhook_url?: string | null;
+}
+
+export interface DeviceTunnelTraffic {
+  download: string;
+  peers: number;
+  upload: string;
 }
 
 export interface EditorAntiDpiAutomaticRemove {
@@ -4103,6 +4111,7 @@ export interface NodeRegistrationView {
   display_name: string;
   last_seen_at: string | null;
   machine_metrics: NodeRegistrationViewMachineMetrics;
+  machine_metrics_received_at?: string | null;
   node_image: string | null;
   node_uuid: string;
   node_version: string;
@@ -4609,6 +4618,7 @@ export const RankRowStatus = {
 
 export interface RankRow {
   download: string;
+  has_peers: boolean;
   id: string;
   name: string;
   sample_count: number;
@@ -4980,6 +4990,7 @@ export interface SubscriptionDevice {
   hwid: string;
   last_used_at: string;
   os_version: string | null;
+  tunnel_traffic?: DeviceTunnelTraffic | null;
   wireguard_addresses?: string[];
   wireguard_public_key?: string | null;
 }
@@ -5163,13 +5174,6 @@ export interface Token {
   token_type?: string;
 }
 
-/**
- * Technical quota accounting, independent of commercial tariff ownership.
- */
-export interface TrafficAccountingSettings {
-  enabled: boolean;
-}
-
 export interface TrafficRanking {
   billing_authoritative: false;
   buckets: ObservedPeriod[];
@@ -5185,7 +5189,7 @@ export interface TrafficRanking {
   period: RankingInterval;
   rows: RankRow[];
   sample_count: number;
-  source: 'node_agent_xray_usage_hours';
+  source: 'node_subscription_usage_hours';
   start: string | null;
   total_bytes: string;
   total_download: string;
@@ -5500,6 +5504,7 @@ export type NodeHistoryParams = {
 start?: string | null;
 end?: string | null;
 period?: NodeHistoryPeriod;
+timezone?: string;
 node_ids?: string | null;
 exclude_node_ids?: string | null;
 exclude_subscription_uuids?: string | null;
@@ -5519,9 +5524,14 @@ end?: string | null;
 all_time?: boolean;
 group_by?: TrafficRankingGroupBy;
 period?: TrafficRankingPeriod;
+/**
+ * @maxLength 100
+ */
+timezone?: string;
 sort?: TrafficRankingSort;
 subscription_uuid?: string | null;
 node_uuid?: string | null;
+peer_id?: string | null;
 status?: TrafficRankingStatus;
 exclude_node_uuids?: string | null;
 exclude_subscription_uuids?: string | null;
@@ -5577,6 +5587,7 @@ export type SubscriptionNodeTrafficSeriesParams = {
 start?: string | null;
 end?: string | null;
 period?: SubscriptionNodeTrafficSeriesPeriod;
+timezone?: string;
 subscription_uuid?: string | null;
 node_id?: number | null;
 exclude_node_ids?: string | null;
@@ -5590,6 +5601,24 @@ export const SubscriptionNodeTrafficSeriesPeriod = {
   hour: 'hour',
   day: 'day',
 } as const;
+
+export type TunnelUsageParams = {
+node_uuid: string;
+subscription_uuid: string;
+start?: string | null;
+end?: string | null;
+all_time?: boolean;
+/**
+ * @minimum 0
+ * @maximum 1000000
+ */
+offset?: number;
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+};
 
 export type DeleteReusableBlockParams = {
 /**
@@ -5799,6 +5828,8 @@ subscription_uuid?: string | null;
 days?: number;
 };
 
+export type ListRegistrations200 = {[key: string]: NodeRegistrationView[]};
+
 export type GetBlazecoreUsageParams = {
 limit?: number;
 offset?: number;
@@ -5916,6 +5947,10 @@ end?: string | null;
 admin?: string[] | null;
 core_id?: number | null;
 group_by_admin?: boolean;
+};
+
+export type SubscriptionTrafficEventsParams = {
+owner_id?: number | null;
 };
 
 export type SubscriptionGroupOptionsParams = {
@@ -11285,7 +11320,7 @@ export const getTrafficRankingUrl = (params?: TrafficRankingParams,) => {
 }
 
 /**
- * Report observed Xray bytes at UTC-hour resolution. Omitted buckets have no observations.
+ * Report observed Xray and verified BlazeCore bytes at UTC-hour resolution. Omitted buckets have no observations.
  * @summary Traffic Ranking
  */
 export const trafficRanking = async (params?: TrafficRankingParams, options?: RequestInit): Promise<TrafficRanking> => {
@@ -11475,6 +11510,115 @@ export function useSubscriptionNodeTrafficSeries<TData = Awaited<ReturnType<type
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getSubscriptionNodeTrafficSeriesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getTunnelUsageUrl = (params: TunnelUsageParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/business-analytics/tunnel-usage?${stringifiedParams}` : `/api/business-analytics/tunnel-usage`
+}
+
+/**
+ * Directional traffic for managed peers on a single server and subscription.
+ * @summary Tunnel Usage
+ */
+export const tunnelUsage = async (params: TunnelUsageParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getTunnelUsageUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTunnelUsageQueryKey = (params?: TunnelUsageParams,) => {
+    return [
+    `/api/business-analytics/tunnel-usage`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getTunnelUsageQueryOptions = <TData = Awaited<ReturnType<typeof tunnelUsage>>, TError = ErrorType<HTTPValidationError>>(params: TunnelUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tunnelUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTunnelUsageQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof tunnelUsage>>> = ({ signal }) => tunnelUsage(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof tunnelUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TunnelUsageQueryResult = NonNullable<Awaited<ReturnType<typeof tunnelUsage>>>
+export type TunnelUsageQueryError = ErrorType<HTTPValidationError>
+
+
+export function useTunnelUsage<TData = Awaited<ReturnType<typeof tunnelUsage>>, TError = ErrorType<HTTPValidationError>>(
+ params: TunnelUsageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof tunnelUsage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tunnelUsage>>,
+          TError,
+          Awaited<ReturnType<typeof tunnelUsage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTunnelUsage<TData = Awaited<ReturnType<typeof tunnelUsage>>, TError = ErrorType<HTTPValidationError>>(
+ params: TunnelUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tunnelUsage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tunnelUsage>>,
+          TError,
+          Awaited<ReturnType<typeof tunnelUsage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTunnelUsage<TData = Awaited<ReturnType<typeof tunnelUsage>>, TError = ErrorType<HTTPValidationError>>(
+ params: TunnelUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tunnelUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Tunnel Usage
+ */
+
+export function useTunnelUsage<TData = Awaited<ReturnType<typeof tunnelUsage>>, TError = ErrorType<HTTPValidationError>>(
+ params: TunnelUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tunnelUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTunnelUsageQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -24682,9 +24826,9 @@ export const getListRegistrationsUrl = () => {
 /**
  * @summary List Registrations
  */
-export const listRegistrations = async ( options?: RequestInit): Promise<unknown> => {
+export const listRegistrations = async ( options?: RequestInit): Promise<ListRegistrations200> => {
 
-  return orvalFetcher<unknown>(getListRegistrationsUrl(),
+  return orvalFetcher<ListRegistrations200>(getListRegistrationsUrl(),
   {
     ...options,
     method: 'GET'
@@ -29378,178 +29522,6 @@ export const useModifySettings = <TError = ErrorType<Unauthorized | Forbidden | 
       return useMutation(getModifySettingsMutationOptions(options), queryClient);
     }
 
-export const getGetBlazecoreTrafficAccountingUrl = () => {
-
-
-
-
-  return `/api/settings/blazecore-traffic-accounting`
-}
-
-/**
- * @summary Get Blazecore Traffic Accounting
- */
-export const getBlazecoreTrafficAccounting = async ( options?: RequestInit): Promise<TrafficAccountingSettings> => {
-
-  return orvalFetcher<TrafficAccountingSettings>(getGetBlazecoreTrafficAccountingUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetBlazecoreTrafficAccountingQueryKey = () => {
-    return [
-    `/api/settings/blazecore-traffic-accounting`
-    ] as const;
-    }
-
-
-export const getGetBlazecoreTrafficAccountingQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreTrafficAccountingQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>> = ({ signal }) => getBlazecoreTrafficAccounting({ signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetBlazecoreTrafficAccountingQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>>
-export type GetBlazecoreTrafficAccountingQueryError = ErrorType<Unauthorized | Forbidden>
-
-
-export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>,
-          TError,
-          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>,
-          TError,
-          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get Blazecore Traffic Accounting
- */
-
-export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetBlazecoreTrafficAccountingQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getModifyBlazecoreTrafficAccountingUrl = () => {
-
-
-
-
-  return `/api/settings/blazecore-traffic-accounting`
-}
-
-/**
- * @summary Modify Blazecore Traffic Accounting
- */
-export const modifyBlazecoreTrafficAccounting = async (trafficAccountingSettings: TrafficAccountingSettings, options?: RequestInit): Promise<TrafficAccountingSettings> => {
-
-  return orvalFetcher<TrafficAccountingSettings>(getModifyBlazecoreTrafficAccountingUrl(),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(trafficAccountingSettings)
-  }
-);}
-
-
-
-
-
-export const getModifyBlazecoreTrafficAccountingMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext> => {
-
-const mutationKey = ['modifyBlazecoreTrafficAccounting'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, {data: BodyType<TrafficAccountingSettings>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  modifyBlazecoreTrafficAccounting(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ModifyBlazecoreTrafficAccountingMutationResult = NonNullable<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>>
-    export type ModifyBlazecoreTrafficAccountingMutationBody = BodyType<TrafficAccountingSettings>
-    export type ModifyBlazecoreTrafficAccountingMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
-
-    /**
- * @summary Modify Blazecore Traffic Accounting
- */
-export const useModifyBlazecoreTrafficAccounting = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>,
-        TError,
-        {data: BodyType<TrafficAccountingSettings>},
-        TContext
-      > => {
-      return useMutation(getModifyBlazecoreTrafficAccountingMutationOptions(options), queryClient);
-    }
-
 export const getGetGeneralSettingsUrl = () => {
 
 
@@ -29650,178 +29622,6 @@ export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGener
 
 
 
-
-export const getGetTrafficAccountingUrl = () => {
-
-
-
-
-  return `/api/settings/traffic-accounting`
-}
-
-/**
- * @summary Get Traffic Accounting
- */
-export const getTrafficAccounting = async ( options?: RequestInit): Promise<TrafficAccountingSettings> => {
-
-  return orvalFetcher<TrafficAccountingSettings>(getGetTrafficAccountingUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetTrafficAccountingQueryKey = () => {
-    return [
-    `/api/settings/traffic-accounting`
-    ] as const;
-    }
-
-
-export const getGetTrafficAccountingQueryOptions = <TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetTrafficAccountingQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTrafficAccounting>>> = ({ signal }) => getTrafficAccounting({ signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetTrafficAccountingQueryResult = NonNullable<Awaited<ReturnType<typeof getTrafficAccounting>>>
-export type GetTrafficAccountingQueryError = ErrorType<Unauthorized | Forbidden>
-
-
-export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getTrafficAccounting>>,
-          TError,
-          Awaited<ReturnType<typeof getTrafficAccounting>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getTrafficAccounting>>,
-          TError,
-          Awaited<ReturnType<typeof getTrafficAccounting>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get Traffic Accounting
- */
-
-export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetTrafficAccountingQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getModifyTrafficAccountingUrl = () => {
-
-
-
-
-  return `/api/settings/traffic-accounting`
-}
-
-/**
- * @summary Modify Traffic Accounting
- */
-export const modifyTrafficAccounting = async (trafficAccountingSettings: TrafficAccountingSettings, options?: RequestInit): Promise<TrafficAccountingSettings> => {
-
-  return orvalFetcher<TrafficAccountingSettings>(getModifyTrafficAccountingUrl(),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(trafficAccountingSettings)
-  }
-);}
-
-
-
-
-
-export const getModifyTrafficAccountingMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifyTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext> => {
-
-const mutationKey = ['modifyTrafficAccounting'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyTrafficAccounting>>, {data: BodyType<TrafficAccountingSettings>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  modifyTrafficAccounting(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ModifyTrafficAccountingMutationResult = NonNullable<Awaited<ReturnType<typeof modifyTrafficAccounting>>>
-    export type ModifyTrafficAccountingMutationBody = BodyType<TrafficAccountingSettings>
-    export type ModifyTrafficAccountingMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
-
-    /**
- * @summary Modify Traffic Accounting
- */
-export const useModifyTrafficAccounting = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof modifyTrafficAccounting>>,
-        TError,
-        {data: BodyType<TrafficAccountingSettings>},
-        TContext
-      > => {
-      return useMutation(getModifyTrafficAccountingMutationOptions(options), queryClient);
-    }
 
 export const getDeleteOwnerUrl = (params: DeleteOwnerParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -31413,6 +31213,90 @@ export const usePerformSubscriptionBatchAction = <TError = ErrorType<HTTPValidat
       > => {
       return useMutation(getPerformSubscriptionBatchActionMutationOptions(options), queryClient);
     }
+
+export const getSubscriptionTrafficEventsUrl = (params?: SubscriptionTrafficEventsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/subscriptions/traffic/events?${stringifiedParams}` : `/api/subscriptions/traffic/events`
+}
+
+/**
+ * @summary Subscription Traffic Events
+ */
+export const subscriptionTrafficEvents = async (params?: SubscriptionTrafficEventsParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSubscriptionTrafficEventsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSubscriptionTrafficEventsQueryKey = (params?: SubscriptionTrafficEventsParams,) => {
+    return [
+    `/api/subscriptions/traffic/events`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getSubscriptionTrafficEventsQueryOptions = <TData = Awaited<ReturnType<typeof subscriptionTrafficEvents>>, TError = ErrorType<HTTPValidationError>>(params?: SubscriptionTrafficEventsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof subscriptionTrafficEvents>>, TError, TData>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSubscriptionTrafficEventsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof subscriptionTrafficEvents>>> = ({ signal }) => subscriptionTrafficEvents(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof subscriptionTrafficEvents>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type SubscriptionTrafficEventsQueryResult = NonNullable<Awaited<ReturnType<typeof subscriptionTrafficEvents>>>
+export type SubscriptionTrafficEventsQueryError = ErrorType<HTTPValidationError>
+
+
+/**
+ * @summary Subscription Traffic Events
+ */
+
+export function useSubscriptionTrafficEvents<TData = Awaited<ReturnType<typeof subscriptionTrafficEvents>>, TError = ErrorType<HTTPValidationError>>(
+ params?: SubscriptionTrafficEventsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof subscriptionTrafficEvents>>, TError, TData>, request?: SecondParameter<typeof orvalFetcher>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getSubscriptionTrafficEventsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getSubscriptionGroupOptionsUrl = (params?: SubscriptionGroupOptionsParams,) => {
   const normalizedParams = new URLSearchParams();

@@ -77,7 +77,7 @@ external client connectivity, routing and firewall rules are accepted.
 
 ## Dependency isolation
 
-PostgreSQL 17 owns `postgres-data`. Valkey 8.1 owns `valkey-data` and serves
+TimescaleDB on PostgreSQL 17 owns `postgres-data`. Valkey 8.1 owns `valkey-data` and serves
 the shared Xray and BlazeCore inventories on `waylane-valkey:6379`. Set the
 same protected `WAYLANE_VALKEY_PASSWORD` in Dependencies and Backend. Use a
 different secret per environment. Both services stay on the private network.
@@ -182,8 +182,7 @@ Pre-push reads the ref updates sent by Git. It selects affected services from
 the workflow path filters (including shared contracts), then verifies the
 actual outgoing commit. When that is not the clean checkout, it uses an
 isolated temporary worktree. A new ref, or one whose received base is not
-available locally, takes the conservative full owner checks. SQLite and
-disposable PostgreSQL suites, image builds and the Compose deployment smoke
+available locally, takes the conservative full owner checks. Disposable TimescaleDB suites, image builds and the Compose deployment smoke
 remain separate CI checks; run the applicable local database suites before
 integrating backend behavior changes.
 

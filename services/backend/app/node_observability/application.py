@@ -43,28 +43,28 @@ class NodeReports:
     async def summary(self):
         registrations = bounded(await self.source.registrations(513), 512,
                                 "Too many Node registrations for a single summary")
-        counters = bounded(await self.source.counters(32_769), 32_768, "Too many Xray cursor records for a single summary")
+        counters = bounded(await self.source.counters(32_769), 32_768, "Too many Node traffic records for a single summary")
         rows = summary_rows(registrations, counters, self.clock())
-        return {"billing_authoritative": False, "billing_enabled": await self.source.xray_billing_enabled(),
-                "traffic_kind": "cumulative_xray_stats_not_bandwidth_speed", "nodes": rows,
+        return {"billing_authoritative": False,
+                "traffic_kind": "cumulative_core_traffic", "nodes": rows,
                 "registered_nodes": len(rows), "fresh_wss_nodes": sum(1 for row in rows if row["wss_fresh"])}
 
     async def hours(self, node: str | None, subscription: UUID | None, days: int):
         if not 1 <= days <= 90:
             raise InvalidScope("Usage window must be 1-90 days")
         rows = bounded(await self.source.hours(self.clock() - timedelta(days=days), node, subscription, 5_001),
-                       5_000, "Too many Xray usage records; narrow the filter")
-        return {"billing_authoritative": False, "source": _XRAY_SOURCE, "granularity": "observation_utc_hour",
+                       5_000, "Too many usage records for this filter")
+        return {"billing_authoritative": False, "source": "node_subscription_usage_hours", "granularity": "observation_utc_hour",
                 "rows": [hour_row(row) for row in rows]}
 
     async def xray(self, node: str):
         rows = bounded(await self.source.node_counters(node, 1025), 1024,
                        "Too many per-subscription observations for this Node")
-        return {"billing_authoritative": False, "billing_enabled": await self.source.xray_billing_enabled(),
+        return {"billing_authoritative": False,
                 "source": _XRAY_SOURCE, "samples": [sample(row) for row in rows]}
 
     async def blaze(self, node: str, limit: int, offset: int):
         if not 1 <= limit <= 500 or not 0 <= offset <= 100_000:
             raise InvalidScope("Invalid diagnostic usage page")
         rows = await self.source.blaze_usage(node, limit, offset)
-        return {"billing": await self.source.blaze_billing_enabled(), "items": [blaze_observation(row) for row in rows]}
+        return {"items": [blaze_observation(row) for row in rows]}

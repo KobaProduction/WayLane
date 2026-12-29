@@ -17,9 +17,5 @@ Its shorter existing lock timeout is respected, otherwise a three-second cap
 is local to the transaction and restored automatically on commit/rollback.
 An absent owner or incompatible database state fails closed.
 
-SQLite promotes the existing transaction with zero-row DML before the scan;
-it does not alter a Core row or restart the transaction. SQLite busy or stale
-read-snapshot promotion failures return a retryable conflict. The guarded
-create path reuses its write transaction instead of issuing a second BEGIN.
 Other Core operations, post-commit pool/host refresh, runtime dispatch,
 permissions, JSON, and WireGuard allocation rules are unchanged.

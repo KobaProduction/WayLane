@@ -1,5 +1,5 @@
 """Data-usage resets keep traffic recorded while they run, and the bulk reset costs the same few statements for any
-number of users. Runs on SQLite by default and on PostgreSQL/MySQL/MariaDB with TEST_FROM=github."""
+number of users. Runs on TimescaleDB by default and on PostgreSQL/MySQL/MariaDB with TEST_FROM=github."""
 
 from __future__ import annotations
 

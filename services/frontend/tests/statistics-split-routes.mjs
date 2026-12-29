@@ -24,7 +24,7 @@ const roles = {
   observer: { id: 2, name: 'Statistics reader', is_owner: false, permissions: { nodes: { stats: true } } },
 }
 const endpoints = {
-  [members]: { billing_authoritative: false, traffic_kind: 'cumulative_xray_stats_not_bandwidth_speed',
+  [members]: { billing_authoritative: false, traffic_kind: 'cumulative_core_traffic',
     nodes: [], registered_nodes: 0, fresh_wss_nodes: 0 },
   [business + '/traffic-ranking']: { group_by: 'subscription', direction_available: true, source: 'node_agent_xray_usage_hours',
     granularity: 'observation_utc_hour', billing_authoritative: false, period: 'hour', start: null, end: null,
@@ -47,7 +47,7 @@ const pages = [
 const isAnalytics = path => path.startsWith(business + '/') || path === members
 
 async function fixture(browser, origin, role) {
-  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  const page = await browser.newPage({ locale: 'en-US', timezoneId: 'Europe/Moscow', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   const seen = { reads: [], writes: [], failures: [] }
   const admin = { id: role.id, username: 'Synthetic operator', status: 'active', role }
   page.setDefaultTimeout(15_000)
@@ -233,21 +233,126 @@ async function selectArchivePeriod(browser, origin) {
 async function rankingSelects(browser, origin) {
   const f = await fixture(browser, origin, roles.owner)
   const ranking = business + '/traffic-ranking'
+  const nodeId = 'd035c65a-6554-4764-866a-123456789abc'
+  await f.page.route('**/api/business-analytics/tunnel-usage?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    assert.equal(params.get('node_uuid'), nodeId)
+    assert.equal(params.get('subscription_uuid'), subscription)
+    return route.fulfill({ json: { has_more: false, rows: [{ upload: '100', download: '200', device: 'Phone',
+      peer_id: 'b'.repeat(32), device_id: 'device-id', configuration: 'Home', inbound: 'awg-1' }] } })
+  })
+  await f.page.route('**/api/business-analytics/traffic-ranking?*', route => {
+    const url = new URL(route.request().url())
+    f.seen.reads.push(url)
+    const params = url.searchParams
+    const nodeView = params.get('group_by') === 'node'
+    const start = params.get('start'), end = params.get('end')
+    const sample = { upload: '100', download: '200', total_bytes: '300', sample_count: 1 }
+    return route.fulfill({ json: { ...endpoints[ranking], group_by: params.get('group_by'), start, end, sample_count: 1, total_groups: 1,
+      total_upload: '100', total_download: '200', total_bytes: '300',
+      rows: [{ ...sample, has_peers: true, id: nodeView ? nodeId : subscription, name: nodeView ? 'Studio' : 'Test plan', status: 'active' }],
+      buckets: [{ ...sample, period_start: start, incomplete: true }] } })
+  })
+  await f.page.route('**/api/subscriptions?*', route => route.fulfill({
+    json: { items: [{ uuid: subscription, note: 'Test plan' }], offset: 0, limit: 25, total: 1 },
+  }))
   const initial = query(f.page, ranking, params => params.get('group_by') === 'subscription' && params.get('sort') === 'total_bytes')
   await f.go('/statistics/subscription-traffic')
   await heading(f.page, 'Subscription traffic').waitFor()
   await initial
+  assert.ok(f.seen.reads.some(url => url.searchParams.get('timezone') === 'Europe/Moscow'))
+  await f.page.getByRole('button', { name: 'Filters' }).click()
   const status = query(f.page, ranking, params => params.get('status') === 'active' && params.get('sort') === 'total_bytes')
   await chooseOption(f.page, 'Current subscription status', 'Active')
   await status
+  await f.page.keyboard.press('Escape')
   const metric = query(f.page, ranking, params => params.get('status') === 'active' && params.get('sort') === 'download')
-  await chooseOption(f.page, 'Traffic metric', 'Received')
+  await f.page.getByRole('button', { name: 'Downloaded', exact: true }).click()
   await metric
   const all = query(f.page, ranking, params => !params.has('status') && params.get('sort') === 'download')
+  await f.page.getByRole('button', { name: 'Filters' }).click()
   await chooseOption(f.page, 'Current subscription status', 'All')
+  await f.page.keyboard.press('Escape')
   await all
+  await f.page.getByRole('button', { name: /^Test plan/ }).click()
+  await f.page.getByRole('button', { name: /^Studio/ }).waitFor()
+  await f.page.getByRole('button', { name: /^Studio/ }).click()
+  await f.page.getByRole('button', { name: /Show peer chart Phone/ }).waitFor()
+  await f.page.getByRole('button', { name: 'Compare on chart Test plan' }).click()
+  await f.page.locator('input[type=color]').waitFor()
+  await f.page.getByRole('button', { name: 'View separately Test plan' }).click()
+  await f.page.getByRole('button', { name: /^Studio/ }).waitFor()
+  assert.ok(f.seen.reads.some(url => url.searchParams.get('subscription_uuid') === subscription && url.searchParams.get('group_by') === 'node'))
+  await f.page.getByRole('button', { name: 'Filters' }).click()
+  await f.page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await f.page.getByRole('button', { name: 'Subscription', exact: true }).click()
+  await f.page.getByRole('option', { name: /Test plan/ }).click()
+  await f.page.keyboard.press('Escape')
+  await f.page.getByRole('button', { name: 'Subscription · Test plan' }).waitFor()
+  await f.page.getByRole('button', { name: /^Period ·/ }).click()
+  await f.page.getByRole('button', { name: 'Custom period' }).click()
+  await f.page.getByRole('button', { name: 'Apply' }).click()
+  await f.page.getByRole('slider').waitFor()
+  await f.page.getByRole('button', { name: 'About the data' }).click()
+  assert.doesNotMatch(await f.page.getByRole('dialog').innerText(), /PasarGuard/i)
   clean(f.seen, [ranking, members], 'ranking status and metric')
   await f.page.close()
+}
+
+async function serverLoad(browser, origin) {
+  const node = 'd035c65a-6554-4764-866a-123456789abc'
+  const f = await fixture(browser, origin, roles.owner)
+  const alternate = '704f5857-fe9f-43e8-9085-cfe86938c6a9'
+  const start = new Date(Date.now() - 3600000).toISOString()
+  const traffic = { upload: '100', download: '200', total_bytes: '300', sample_count: 1 }
+  await f.page.route('**/api/node-registry/analytics/summary', route => route.fulfill({ json: {
+    ...endpoints[members], registered_nodes: 2, nodes: [{ node_uuid: node, display_name: 'Studio', wss_fresh: true,
+      machine_metrics_received_at: now, cpu_percent: 36, cpu_logical_count: 8, disk_total_bytes: 2000, disk_free_bytes: 1500,
+      memory_total_bytes: 1000, memory_available_bytes: 500, load_1: 1.5, total_uplink: '100', total_downlink: '200' },
+      { node_uuid: alternate, display_name: 'Offline', wss_fresh: false, total_uplink: '0', total_downlink: '0' }],
+  } }))
+  await f.page.route('**/api/business-analytics/traffic-ranking?*', route => {
+    const selected = new URL(route.request().url()).searchParams.get('node_uuid')
+    if (selected === alternate) return route.fulfill({ json: endpoints[business + '/traffic-ranking'] })
+    assert.equal(selected, node)
+    return route.fulfill({ json: { ...endpoints[business + '/traffic-ranking'], total_groups: 1, sample_count: 1,
+      total_upload: '100', total_download: '200', total_bytes: '300', start, end: now, rows: [
+        { ...traffic, has_peers: true, id: subscription, name: 'Studio plan' }], buckets: [{ ...traffic, period_start: start, incomplete: true }] } })
+  })
+  await f.page.route('**/api/business-analytics/tunnel-usage?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    assert.equal(params.get('node_uuid'), node)
+    assert.equal(params.get('subscription_uuid'), subscription)
+    return route.fulfill({ json: { has_more: false, rows: [{ ...traffic, device: 'Laptop', peer_id: 'a'.repeat(32),
+      device_id: 'device-id', configuration: 'Office', inbound: 'wg-1' }] } })
+  })
+  try {
+    await f.go('/statistics/node-status')
+    await f.page.getByRole('button', { name: 'Studio 36% 50%' }).waitFor()
+    assert.equal(await f.page.getByText('36%', { exact: true }).count(), 2)
+    assert.equal(await f.page.getByText('25%', { exact: true }).count(), 0)
+    await f.page.getByRole('slider').press('Home')
+    assert.ok(!(await f.page.getByRole('slider').getAttribute('aria-valuetext')).includes('UTC'))
+    await f.page.getByRole('radio', { name: 'Lines', exact: true }).click()
+    await f.page.getByRole('button', { name: /^Studio plan/ }).click()
+    await f.page.getByText('Office / wg-1').waitFor()
+    for (const width of [1440, 360]) {
+      await f.page.setViewportSize({ width, height: 860 })
+      assert.ok(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Statistics overflow at ' + width)
+    }
+    const filtered = f.page.waitForRequest(request => new URL(request.url()).searchParams.get('peer_id') === 'a'.repeat(32))
+    await f.page.getByRole('button', { name: /Show peer chart Laptop/ }).click()
+    const params = new URL((await filtered).url()).searchParams
+    assert.equal(params.get('node_uuid'), node)
+    assert.equal(params.get('subscription_uuid'), subscription)
+    await f.page.getByRole('slider').waitFor()
+    await f.page.getByRole('button', { name: /Laptop · wg-1 · Peer aaaaaaaa/ }).click()
+    await f.page.getByRole('button', { name: /^Studio plan/ }).waitFor()
+    await f.page.getByRole('button', { name: /Offline/ }).first().click()
+    await f.page.getByText('No traffic recorded for this period').waitFor()
+    assert.equal(new URL(f.page.url().split('#')[1], origin).searchParams.get('node'), alternate)
+    assert.deepEqual(f.seen.failures, [])
+  } finally { await f.page.close() }
 }
 
 const server = await openFixtureServer({ server: { host: '127.0.0.1', port: 0, open: false } })
@@ -256,6 +361,8 @@ try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined })
+  await serverLoad(browser, origin)
+  console.log('Server load, traffic and tunnel drill-down passed.')
   await ownerPages(browser, origin)
   await landingAndRole(browser, origin)
   await settingsIsolation(browser, origin)

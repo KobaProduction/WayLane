@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import (
@@ -29,6 +29,7 @@ from app.xray_control.domain import AgentReport, Change, Queued
 from app.xray_resources.adapters import SQLResources
 from app.xray_resources.application import XrayResources
 from app.xray_resources.domain import Conflict
+from tests.database import isolated_engine
 
 CONFIG = {"inbounds": [], "outbounds": []}
 
@@ -66,7 +67,7 @@ async def _stop(sessions, node):
 
 @pytest.mark.asyncio
 async def test_sql_background_refresh_preserves_explicit_pending_actions_and_only_bumps_current(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'generation-refresh.db'}")
+    engine = isolated_engine()
     try:
         sessions, node, _ = await _seed(engine)
         for action in ("stop", "deploy", "update", "restart"):
@@ -95,7 +96,7 @@ async def test_sql_background_refresh_preserves_explicit_pending_actions_and_onl
 
 @pytest.mark.asyncio
 async def test_a_late_same_generation_error_cannot_erase_applied_progress(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'generation-progress.db'}")
+    engine = isolated_engine()
     try:
         sessions, node, _ = await _seed(engine)
         async with sessions() as db:
@@ -183,7 +184,6 @@ async def test_postgres_xray_receipt_cannot_overwrite_same_generation_transition
     report = CoreResult(node, "xray", control.CORE_ID, 1, "running", "")
     async with sessions() as reader:
         store = SQLResultStore(reader)
-        await store.lock()
         assert (await store.current(report)).runtime_status == "running"
         async with sessions() as writer:
             async with asyncio.timeout(8):

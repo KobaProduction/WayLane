@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import insert, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
@@ -35,6 +35,7 @@ from app.db.models import (
 )
 from app.routers.saved_core_configs import list_blazecore_configs
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
+from tests.database import isolated_engine
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
                 BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
@@ -53,7 +54,7 @@ def test_saved_config_preserves_secrets_and_requires_explicit_assignment(tmp_pat
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'saved.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -130,7 +131,7 @@ def test_standalone_local_proxy_creation_and_write_only_credentials(tmp_path, mo
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'draft.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -176,7 +177,7 @@ def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatc
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'lifecycle.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -244,16 +245,13 @@ def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("foreign_keys", [False, True])
-async def test_delete_cascades_only_the_selected_blaze_history(tmp_path, monkeypatch, foreign_keys):
+async def test_delete_cascades_only_the_selected_blaze_history(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'history.db'}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            await db.execute(text("PRAGMA foreign_keys=ON" if foreign_keys else "PRAGMA foreign_keys=OFF"))
-            assert bool(await db.scalar(text("PRAGMA foreign_keys"))) is foreign_keys
             saved = await application.create_saved_configuration(db, "Disposable")
             identifier = saved["id"]
             assert await repository.rename_saved(db, identifier, 1, "Renamed")
@@ -267,6 +265,5 @@ async def test_delete_cascades_only_the_selected_blaze_history(tmp_path, monkeyp
             await saved_catalog(db).delete(identifier, 2)
             assert not await versions(db, f"blazecore:{identifier}")
             assert not await versions(db, node)
-            assert not (await db.execute(text("PRAGMA foreign_key_check(core_editor_history)"))).all()
     finally:
         await engine.dispose()

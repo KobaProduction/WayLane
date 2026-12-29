@@ -10,9 +10,9 @@ from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, insert, inspect, select, text, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.db.base import Base, begin_immediate_if_sqlite
+from app.db.base import Base
 from app.db.models import node_agent_xray_desired as desired
 from app.db.tls import tls_presets
 from app.db.xray_tls_refresh import xray_tls_refresh_pending as pending
@@ -22,6 +22,7 @@ from app.tls_material.adapters.refresh import certificate_refresh
 from app.tls_material.adapters.xray import validate_references
 from app.xray_resources.adapters import queue_xray_refresh
 from app.xray_tls_refresh.adapters import SqlTlsRefresh, due_nodes
+from tests.database import isolated_engine, isolated_url
 from tests.test_tls_preset_postgres import wait_for_lock
 from tests.test_tls_presets import make_pair
 from tests.tls_config_fixture import tls_config
@@ -43,7 +44,7 @@ async def _tables(engine):
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'xray-tls-fixture.db'}")
+    engine = isolated_engine()
     try:
         await _tables(engine)
         yield async_sessionmaker(engine, expire_on_commit=False)
@@ -87,7 +88,6 @@ async def _mark_running(db, node):
 
 
 async def _retry(db, node, now=NOW):
-    await begin_immediate_if_sqlite(db)
     queued = await certificate_refresh(db).retry(node, now)
     await db.commit()
     return queued
@@ -209,9 +209,8 @@ async def test_rotation_waits_for_new_binding_and_two_workers_enqueue_once(postg
         assert not await due_nodes(db, NOW)
 
 
-def test_sqlite_additive_upgrade_and_scoped_downgrade_preserve_existing_rows(tmp_path):
-    db_path = tmp_path / "tls-migration.sqlite"
-    url = f"sqlite:///{db_path}"
+def test_timescale_additive_upgrade_and_scoped_downgrade_preserve_existing_rows(tmp_path):
+    url = isolated_url(sync=True)
     engine = create_engine(url)
     try:
         with engine.begin() as conn:
@@ -219,7 +218,7 @@ def test_sqlite_additive_upgrade_and_scoped_downgrade_preserve_existing_rows(tmp
             conn.execute(text("INSERT INTO preexisting VALUES (1, 'keep')"))
 
         config = Config("alembic.ini")
-        config.set_main_option("sqlalchemy.url", url.replace("sqlite:", "sqlite+aiosqlite:"))
+        config.set_main_option("sqlalchemy.url", url.replace("postgresql+psycopg:", "postgresql+asyncpg:"))
         command.stamp(config, "d67e4cbf903a")
         command.upgrade(config, "e4ab9fc21d76")
         with engine.connect() as conn:

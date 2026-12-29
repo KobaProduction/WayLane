@@ -15,6 +15,7 @@ class NodeMachineMetrics(BaseModel):
     hostname: str = Field(min_length=1, max_length=128)
     os: str = Field(min_length=1, max_length=32)
     arch: str = Field(min_length=1, max_length=32)
+    cpu_percent: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     cpu_logical_count: int = Field(ge=1, le=4096)
     memory_total_bytes: int = Field(ge=0)
     memory_available_bytes: int = Field(ge=0)
@@ -44,7 +45,7 @@ class Heartbeat(BaseModel):
     node_image: str | None = None
     reported_ipv4: str | None = None
     reported_ipv6: str | None = None
-    capabilities: list[str] = Field(default_factory=list, max_length=32)
+    capabilities: list[str] = Field(default_factory=list, max_length=64)
     machine_metrics: NodeMachineMetrics | None = None
 
     @field_validator("node_image")

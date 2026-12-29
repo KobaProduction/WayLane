@@ -10,7 +10,6 @@ from app.core_configs_catalog.domain import SavedConfigurationError
 from app.core_editor_draft import application as drafts
 from app.core_editor_draft.adapters import CatalogDraftReader, CatalogDraftWriter
 from app.core_editor_draft.domain import DraftConflict
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import blazecore_saved_configs, management_mcp_proposals as proposals
 
 from ..domain.access import Principal, ToolRejected
@@ -46,7 +45,6 @@ class SqlReviews:
 
     async def offer(self, review: Review, clock: Callable[[], int]) -> Receipt:
         # One source row serializes duplicate/cap checks across all workers and both DB engines.
-        await begin_immediate_if_sqlite(self.db)
         source = blazecore_saved_configs
         revision = await self.db.scalar(select(source.c.revision).where(
             source.c.id == str(review.config_id),
@@ -117,7 +115,6 @@ class SqlReviews:
         ]
 
     async def lock(self, proposal_id: UUID) -> Receipt | None:
-        await begin_immediate_if_sqlite(self.db)
         row = (await self.db.execute(_for_id(proposal_id).with_for_update())).mappings().one_or_none()
         return _receipt(row) if row is not None else None
 

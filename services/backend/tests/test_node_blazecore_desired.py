@@ -14,11 +14,19 @@ from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict
 from pydantic import ValidationError
 from sqlalchemy import create_engine, insert, inspect, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.node_binary_transport import adapters as control
+from app.blazecore_control.domain.release import (
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_RELEASE_SELECTION_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    blaze_pilot_config,
+)
 from app.db.base import Base
 from app.db.models import (
+    Group,
     node_agent_awg_desired,
     node_agent_blazecore_desired,
     node_agent_blazecore_groups,
@@ -26,11 +34,11 @@ from app.db.models import (
     node_agent_events,
     node_agent_registrations,
     node_agent_xray_desired,
-    Group,
 )
-from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config
 from app.models.blazecore_release import BlazeDesiredInput
+from app.node_binary_transport import adapters as control
 from app.routers.node_registry import get_desired_blazecore, set_desired_blazecore
+from tests.database import isolated_engine, isolated_url
 
 # Synthetic digest used only for contract tests, not a published OCI reference.
 TEST_IMAGE = "ghcr.io/arthurkoba/blazecore@sha256:" + "a" * 64
@@ -75,7 +83,7 @@ def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, m
         node_uuid = uuid4()
         node = str(node_uuid)
         secret = f"wl_node_{node}_synthetic_only"
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "blaze.db"))
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -210,7 +218,7 @@ def test_blazecore_migration_adds_and_removes_only_its_table(tmp_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.down_revision == "d2b7f0a6234e"
-    engine = create_engine("sqlite:///" + str(tmp_path / "migration.db"))
+    engine = create_engine(isolated_url(sync=True))
     try:
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE node_agent_registrations (node_uuid VARCHAR(36) PRIMARY KEY)")
@@ -232,8 +240,7 @@ def test_explicit_blazecore_upgrade_preserves_encrypted_profile_and_group(tmp_pa
         node = str(uuid4())
         before_image = BLAZE_STABLE_IMAGE
         next_image = TEST_IMAGE
-        dbpath = tmp_path / "blaze-upgrade.db"
-        engine = create_async_engine(f"sqlite+aiosqlite:///{dbpath}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

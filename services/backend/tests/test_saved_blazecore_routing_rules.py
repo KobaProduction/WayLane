@@ -7,7 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.domain import local_proxy_entry
@@ -27,6 +27,7 @@ from app.routers.saved_core_configs import (
     save_blazecore_editor_document,
 )
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def source():
@@ -119,7 +120,7 @@ def test_single_document_rebinds_fallback_before_adding_conditions():
     ))
     assert changed[0]["rules"][-1]["client_chain"] == "vpn-egress"
     assert changed[0]["rules"][0]["conditions"] == {"ip_cidr": ["10.42.0.0/16"]}
-    assert entries[0]["rules"][0]["client_chain"] == {"protocol": {"type": "direct"}}
+    assert entries[0]["rules"][0] == {"conditions": {"any_destination": True}, "action": "block"}
 
 
 def test_draft_guard_receives_staged_entries_and_revision_without_writing():
@@ -144,7 +145,7 @@ def test_draft_guard_receives_staged_entries_and_revision_without_writing():
     updated = apply_draft_changes(original, draft, NativeDraftCodecs(unused, unused, guard))
     assert calls == [("synthetic-document", 8)]
     assert updated[0]["rules"][-1]["client_chain"] == "vpn-egress"
-    assert original[0]["rules"][-1]["client_chain"] == {"protocol": {"type": "direct"}}
+    assert original[0]["rules"][-1] == {"conditions": {"any_destination": True}, "action": "block"}
 
 
 def test_native_rule_retarg_replace_and_move_preserve_hidden_matches_and_fallback():
@@ -186,7 +187,7 @@ def test_native_rule_retarg_replace_and_move_preserve_hidden_matches_and_fallbac
     assert fallback_changed[0]["rules"][-1]["conditions"] == {"any_destination": True}
     assert fallback_changed[0]["rules"][-1]["client_chain"] == "vpn-egress"
     assert fallback_changed[0]["rules"][:-1] == replaced[0]["rules"][:-1]
-    assert replaced[0]["rules"][-1]["client_chain"] == {"protocol": {"type": "direct"}}
+    assert replaced[0]["rules"][-1] == {"conditions": {"any_destination": True}, "action": "block"}
     for change in (
         {"operation": "native_rule_move", "name": "my-socks", "index": 2, "to_index": 0},
         {"operation": "native_rule_move", "name": "my-socks", "index": 0, "to_index": 2},
@@ -226,7 +227,7 @@ def test_compound_native_rule_document_preview_preserves_rule_order_and_secrets(
     assert rules[-1]["client_chain"] == "vpn-egress"
     assert updated[0]["protocol"] == original[0]["protocol"]
     assert updated[1] == original[1]
-    assert original[0]["rules"][-1]["client_chain"] == {"protocol": {"type": "direct"}}
+    assert original[0]["rules"][-1] == {"conditions": {"any_destination": True}, "action": "block"}
     for secret in ("unpublished.example.org", "192.168.10.0", "raw-password"):
         assert secret not in str(public_native_rule_summaries(updated))
 
@@ -265,7 +266,7 @@ def test_complex_native_rule_document_save_preview_and_revisions(tmp_path, monke
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rule-document.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

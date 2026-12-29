@@ -324,7 +324,7 @@ def test_deleting_group_drops_it_from_role_allowlists(access_token, bulk):
         return item
 
     kept = kept_group
-    target = create_item()  # the newest row, so SQLite hands its id to the next insert
+    target = create_item()
     field = "allowed_group_ids"
     resource = "groups"
     role = _create_role(

@@ -9,7 +9,6 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog.adapters.xray_protection import PROTECTED_FIELDS, wire_document
-from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import power_in_flight
 from app.db.models import (
     CoreConfig,
@@ -90,8 +89,6 @@ class SQLResources:
     def __init__(self, db):
         self.db = db
 
-    async def begin(self):
-        await begin_immediate_if_sqlite(self.db)
 
     async def approved(self, node):
         fields = node_agent_registrations.c

@@ -47,7 +47,7 @@ async def test_attached_preset_delete_checks_reference_and_never_mutates():
     with pytest.raises(PresetHasReferences, match="attached to a core"):
         await CorePresetCatalog(store).delete("preset")
 
-    assert store.mock_calls == [call.begin(), call.lock_revision("preset"), call.has_reference("preset")]
+    assert store.mock_calls == [call.lock_revision("preset"), call.has_reference("preset")]
 
 
 @pytest.mark.asyncio
@@ -61,7 +61,6 @@ async def test_replace_fences_assigned_core_before_planning_or_saving():
         await CorePresetCatalog(store).replace("preset", "new", "reality", 2)
 
     assert store.mock_calls == [
-        call.begin(),
         call.lock_revision("preset"),
         call.compile_material("reality"),
         call.references("preset"),
@@ -95,7 +94,6 @@ async def test_replace_prepares_each_reference_then_publishes_only_after_commit(
         assert result.data == {"encryption": "public"}
 
     expected = [
-        call.begin(),
         call.lock_revision("preset"),
         call.compile_material("vless"),
         call.references("preset"),

@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.official import OfficialRelease, encode_official_config
 from app.core_configs_catalog.adapters.server_assignments import server_assignments
@@ -17,6 +17,7 @@ from app.db.base import Base
 from app.db.models import CoreConfig, CoreType, Group, node_agent_blazecore_groups as groups, node_agent_registrations
 from app.models.node_telemetry import Heartbeat
 from app.routers.node_registry import create_classic_node
+from tests.database import isolated_engine
 
 
 async def register(db):
@@ -131,7 +132,7 @@ async def exercise(db, engine):
 @pytest.mark.parametrize("engine", ["xray", "blazecore"])
 def test_install_before_profile(tmp_path, engine):
     async def run():
-        database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/runtime.db")
+        database = isolated_engine()
         try:
             async with database.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
@@ -141,6 +142,53 @@ def test_install_before_profile(tmp_path, engine):
             await database.dispose()
 
     asyncio.run(run())
+
+
+def test_latency_targets_applied_generation_and_correlates_tags(tmp_path):
+    async def run():
+        database = isolated_engine()
+        try:
+            async with database.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with async_sessionmaker(database, expire_on_commit=False)() as db:
+                await exercise_latency(db)
+        finally:
+            await database.dispose()
+
+    asyncio.run(run())
+
+
+async def exercise_latency(db):
+    node = await register(db)
+    request = {"config_id": "71", "source_revision": None, "tags": ["direct", "missing"], "timeout": 5}
+    with pytest.raises(runtime.Conflict, match="latency_unsupported"):
+        await runtime.enqueue(db, node, "xray", "latency", 1, request)
+    await db.rollback()
+    caps = await db.scalar(select(node_agent_registrations.c.capabilities))
+    await db.execute(update(node_agent_registrations).values(capabilities=[*caps, "core.latency.v1"]))
+    await db.commit()
+    await runtime.enqueue(db, node, "xray", "install", 0, artifact())
+    await complete(db, node, "xray", "install")
+    with pytest.raises(runtime.Conflict, match="configuration_changed"):
+        await runtime.enqueue(db, node, "xray", "latency", 1, request)
+    await db.rollback()
+    core = CoreConfig(name="latency", config=runtime.BOOTSTRAP, type=CoreType.xray)
+    db.add(core)
+    await db.flush()
+    request["config_id"] = str(core.id)
+    await db.execute(update(runtime.xray).values(source_core_id=core.id))
+    await db.commit()
+    queued = await runtime.enqueue(db, node, "xray", "latency", 1, request)
+    command, = await runtime.claim(db, node)
+    assert command["request"] == {"tags": request["tags"], "timeout": 5}
+    receipt = SimpleNamespace(core_id="xray/default", operation="latency", generation=1, status="ok")
+    body = {"operation_id": queued["operation_id"]}
+    for delays in [[1], [1.1, 0], ["secret", 0], [True, 4], [90000, -1]]:
+        with pytest.raises(ValueError):
+            await runtime.receive_result(db, node, receipt, {**body, "delays": delays})
+    await runtime.receive_result(db, node, receipt, {**body, "delays": [23.0, 0]})
+    result = await runtime.lookup(db, node, "latency", queued["operation_id"])
+    assert result["events"] == [{"tag": "direct", "delay_ms": 23}, {"tag": "missing", "delay_ms": None}]
 
 
 def test_versions_and_address_families_are_separate():
@@ -335,7 +383,7 @@ async def test_switch_without_browser(tmp_path, scenario, monkeypatch):
     from cryptography.fernet import Fernet
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/switch.db")
+    database = isolated_engine()
     try:
         async with database.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

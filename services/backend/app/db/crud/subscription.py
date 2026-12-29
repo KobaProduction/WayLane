@@ -29,7 +29,6 @@ from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.compiles_types import DateDiff
 from app.db.models import (
     Admin,
@@ -861,10 +860,6 @@ async def lock_admin_quota_row(db: AsyncSession, admin_id: int) -> None:
     committed by the previous holder of the lock.
     """
     dialect = db.bind.dialect.name
-    if dialect == "sqlite":
-        await db.execute(update(Admin).where(Admin.id == admin_id).values(id=Admin.id))
-        return
-
     if dialect in ("mysql", "mariadb") and db.in_transaction():
         # REPEATABLE READ keeps the snapshot of the transaction's first read (authentication,
         # validation), so a count after the lock would miss users committed while waiting for it.
@@ -873,25 +868,12 @@ async def lock_admin_quota_row(db: AsyncSession, admin_id: int) -> None:
     await db.execute(select(Admin.id).where(Admin.id == admin_id).with_for_update())
 
 
-async def begin_subscription_status_write(db: AsyncSession) -> None:
-    """Share the exact SQLite write transaction between authorization and mutation."""
-    if db.get_bind().dialect.name != "sqlite":
-        return
-    key = "locked_subscription_status_transaction"
-    transaction = db.sync_session.get_transaction()
-    if transaction is not None and db.info.get(key) is transaction:
-        return
-    await begin_immediate_if_sqlite(db)
-    db.info[key] = db.sync_session.get_transaction()
-
-
 async def get_subscriptions_for_status_update(
     db: AsyncSession, uuids: Sequence[UUID], *, admin_id: int | None,
 ) -> list[Subscription]:
     """Lock scoped subscriptions before reading the authority and transition facts."""
     if not uuids:
         return []
-    await begin_subscription_status_write(db)
     stmt = select(Subscription).where(_explicit_uuids(Subscription.uuid, uuids))
     if admin_id is not None:
         stmt = stmt.where(Subscription.admin_id == admin_id)
@@ -1183,8 +1165,7 @@ async def _reset_subscriptions_traffic_and_log(
 
     The traffic is logged from the row as the reset writes it, not from the copy loaded before: record_usages keeps
     adding to `used_traffic` meanwhile, and logging a stale value then writing 0 drops that traffic from both the
-    new period and the lifetime total. The rows are locked first (PostgreSQL/MySQL); on SQLite the INSERT is the
-    first write, so it takes the write lock before it reads them."""
+    new period and the lifetime total. The rows are locked first (PostgreSQL/MySQL)."""
     if not subscription_uuids:
         return
     selected = _explicit_uuids(Subscription.uuid, subscription_uuids)
@@ -1281,7 +1262,6 @@ async def reset_subscription_data_usage_once(
 ) -> bool:
     """Apply usage reset and receipt atomically; return whether this call applied it.
 
-    Caller must serialize the SQLite transaction before reading the subscription.
     On PostgreSQL/MySQL the subscription row is the serialization boundary.
     """
     subscription_uuid = db_user.uuid
@@ -1565,7 +1545,6 @@ class _SqlExpiryDeletionStore:
         return [ExpiryCandidate(*row) for row in (await self.db.execute(query)).all()]
 
     async def snapshot(self, subscription_ids: list[UUID]) -> list[SubscriptionNotificationResponse]:
-        await begin_subscription_status_write(self.db)
         # Allocator and configuration changes lock pools before subscriptions.
         await ensure_wireguard_subnet_pools(self.db)
         query = (
@@ -1680,8 +1659,8 @@ def _map_subscription_usage_stats(rows, start: datetime, dialect: str, node_id: 
 
 def _usage_history_needs_subscriptions_join(dialect: str, admins_filter: Sequence[str] | None, group_by_admin: bool) -> bool:
     # PostgreSQL, MySQL and MariaDB delete a user's history rows through ON DELETE CASCADE, so joining every row to
-    # users only matters for admin scoping. SQLite does not enforce foreign keys and keeps orphan rows to filter out.
-    return bool(admins_filter) or group_by_admin or dialect == "sqlite"
+    # users only matters for admin scoping.
+    return bool(admins_filter) or group_by_admin
 
 
 async def get_subscription_count_metric_stats(
@@ -1828,7 +1807,6 @@ async def update_subscriptions_status(
     if not users:
         return []
     uuids = [user.uuid for user in users]
-    await begin_subscription_status_write(db)
     locked = _locked_due_status_rows(uuids, status)
     current = list((await db.execute(locked)).unique().scalars())
     if not current:

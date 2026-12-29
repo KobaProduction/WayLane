@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from fastapi import HTTPException
 from sqlalchemy import insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.composable_presets import adapters as presets
 from app.composable_presets.adapters import repository as blocks
@@ -35,6 +35,7 @@ from app.routers.tls_presets import list_tls_preset_metadata, remove_tls_preset
 from app.tls_material.adapters.pems import validate_certificate_pair
 from app.tls_material.adapters.vault import encrypt_private_key
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def make_tls_pair(common_name: str):
@@ -122,7 +123,7 @@ def test_tls_pair_block_reuse_compiles_live_resource_after_explicit_saved_core_a
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'tls-core-link.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

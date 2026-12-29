@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from uuid import UUID
 
-from sqlalchemy import bindparam, delete, func, insert, select, update
+from sqlalchemy import bindparam, delete, func, select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,7 +70,7 @@ class _SqlRegistration:
 
     async def begin(self, *, limited: bool) -> None:
         # Release an earlier request snapshot before the writer lock/authoritative count.
-        if limited or self.dialect == "sqlite":
+        if limited:
             await self.db.commit()
         if self.tunnel:
             await self.tunnel.lock(self.db)
@@ -130,10 +130,6 @@ class _SqlRegistration:
         elif self.dialect == "mysql":
             stmt = mysql_insert(table).values(**values)
             await self.db.execute(stmt.on_duplicate_key_update(last_used_at=stmt.inserted.last_used_at), [params])
-        else:
-            await self.db.execute(insert(table).values(**values).prefix_with("OR IGNORE"), [params])
-            stmt, refresh = _sqlite_device_refresh(table, params)
-            await self.db.execute(stmt, [refresh])
 
     async def commit(self) -> None:
         await self.db.commit()
@@ -159,21 +155,8 @@ def _changed_device_metadata(existing: KnownDevice | None, metadata: dict) -> di
     return {field: value for field, value in metadata.items() if value is not None and getattr(existing, field) != value}
 
 
-def _sqlite_device_refresh(table: Table, params: dict):
-    stmt = (
-        update(table).values(last_used_at=bindparam("last_used_at"))
-        .where(table.c.subscription_uuid == bindparam("b_subscription_uuid"), table.c.hwid == bindparam("b_hwid"))
-    )
-    refresh = {"last_used_at": params["last_used_at"], "b_subscription_uuid": params["subscription_uuid"], "b_hwid": params["hwid"]}
-    return stmt, refresh
-
-
 async def _lock_subscription(db: AsyncSession, uuid: UUID) -> None:
-    if db.bind.dialect.name == "sqlite":
-        users = cast(Table, Subscription.__table__)
-        await db.execute(update(users).where(users.c.uuid == uuid).values(hwid_limit=users.c.hwid_limit))
-    else:
-        await db.execute(select(Subscription.uuid).where(Subscription.uuid == uuid).with_for_update())
+    await db.execute(select(Subscription.uuid).where(Subscription.uuid == uuid).with_for_update())
 
 
 class _SqlDeviceRemoval:

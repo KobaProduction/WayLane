@@ -14,7 +14,6 @@ class PresetAssignmentReader(Protocol):
 
 
 class CorePresetBindingStore(PresetAssignmentReader, Protocol):
-    async def begin(self) -> None: ...
 
     async def lock_preset_kind(self, preset_id: str) -> str | None: ...
 
@@ -42,7 +41,6 @@ class CorePresetBindingStore(PresetAssignmentReader, Protocol):
 
 
 class CorePresetCatalogStore(PresetAssignmentReader, Protocol):
-    async def begin(self) -> None: ...
 
     def compile_material(self, kind: str) -> dict: ...
 

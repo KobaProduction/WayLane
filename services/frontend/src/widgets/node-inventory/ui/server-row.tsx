@@ -121,6 +121,9 @@ export function NodeActions({ row }: Props) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem asChild><Link to={row.path}><Pencil />{t('nodes.details.tabs.overview')}</Link></DropdownMenuItem>
+        {hasPermission(admin, 'nodes', 'stats') && <DropdownMenuItem asChild>
+          <Link to={'/statistics/node-status?node=' + row.node.node_uuid}><Gauge />{t('statisticsSections.nodeStatus')}</Link>
+        </DropdownMenuItem>}
         {row.node.status === 'approved' && <>
           {hasPermission(admin, 'nodes', 'logs') && hasPermission(admin, 'cores', 'read') && <DropdownMenuItem asChild><Link to={tab + 'core-logs'}><FileText />{t('runtime.logs')}</Link></DropdownMenuItem>}
           {canReadNodeConnections(admin) && <DropdownMenuItem asChild>

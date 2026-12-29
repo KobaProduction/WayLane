@@ -5,7 +5,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.admin_access.adapters.role_refresh_intents import stage_role_refresh
 from app.admin_access.domain.roles import Failure, Policy, Role, RoleFailure, RoleRefreshImpact
-from app.db.base import begin_immediate_if_sqlite
 from app.db.crud import admin_role as db_roles
 from app.models.admin_role import AdminRoleCreate, AdminRoleListQuery, AdminRoleModify, AdminRoleResponse
 
@@ -41,7 +40,6 @@ class SQLRoles:
         return self.record(row)
 
     async def lock_for_update(self, role_id: int) -> Role | None:
-        await begin_immediate_if_sqlite(self.db)
         row = await db_roles.get_role(self.db, role_id, for_update=True)
         return self.record(row) if row is not None else None
 

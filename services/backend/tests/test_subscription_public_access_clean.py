@@ -6,6 +6,7 @@ import pytest
 
 from app.subscription.application.public_access import PublicAccountMissing, require_public_access
 from app.subscription.domain.public_access import DenialReason, PublicAccessDenied
+from tests.database import isolated_url
 
 UUID_1 = UUID(int=1)
 
@@ -97,7 +98,7 @@ def test_public_decisions_and_sql_admission_share_the_same_contract():
     from app.db.subscription_admission import admitted_entitlement
     from app.subscription.domain.entitlement import CommercialDecision, SubscriptionEntitlement, commercial_decision
 
-    engine = create_engine("sqlite://")
+    engine = create_engine(isolated_url(sync=True))
     Base.metadata.create_all(engine)
     with Session(engine) as db:
         role = AdminRole(name="fixture")

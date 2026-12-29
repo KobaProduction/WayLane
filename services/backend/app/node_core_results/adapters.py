@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from sqlalchemy import select, update
 
 from app.blazecore_control.domain.official import decode_official_config, is_official_namespace
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_blazecore_desired, node_agent_xray_desired
 from app.db.xray_desired import compare_write
 from app.node_core_results.domain import Current, VerifiedBlazeRelease
@@ -18,8 +17,6 @@ class SQLResultStore:
     def __init__(self, db):
         self.db = db
 
-    async def lock(self):
-        await begin_immediate_if_sqlite(self.db)
 
     async def current(self, result):
         if result.core == "blazecore":

@@ -5,13 +5,13 @@ import stat
 
 import pytest
 
+from app.models.admin import AdminCreate
 from cli.admin import (
     OwnerInitializationError,
     _generate_owner_password,
     _require_local_development_database,
     _write_private_credentials,
 )
-from app.models.admin import AdminCreate
 
 
 def test_local_database_is_the_only_supported_bootstrap_target():
@@ -22,7 +22,7 @@ def test_local_database_is_the_only_supported_bootstrap_target():
         "postgresql+asyncpg://waylane:hidden@db.example.com:15432/waylane_dev",
         "postgresql+asyncpg://waylane:hidden@127.0.0.1:5432/waylane_dev",
         "postgresql+asyncpg://waylane:hidden@127.0.0.1:15432/production",
-        "sqlite+aiosqlite:///db.sqlite3",
+        "postgresql+asyncpg://127.0.0.1:55432/waylane_local",
     ):
         with pytest.raises(OwnerInitializationError):
             _require_local_development_database(candidate)

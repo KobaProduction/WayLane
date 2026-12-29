@@ -3,10 +3,11 @@
 Run: <backend venv>/bin/python scripts/local-dev/xray_editor_e2e.py --core /absolute/xray --go /absolute/go
 Uses the existing frontend Playwright install on Windows and Go module/build caches in WSL.
 A disposable user+network+mount+PID namespace has only loopback; the Go client connects
-via authenticated TLS/Protobuf over a local Unix socket to an ephemeral SQLite Panel.
+via authenticated TLS/Protobuf over a local Unix socket to an ephemeral TimescaleDB Panel.
 """
 
 import argparse
+from timescaledb import disposable_dsn
 import asyncio
 import hashlib
 import json
@@ -75,7 +76,7 @@ async def exercise(args, base):
     os.environ.clear()
     os.environ.update(
         keep,
-        SQLALCHEMY_DATABASE_URL=f"sqlite+aiosqlite:///{base / 'db.sqlite'}",
+        SQLALCHEMY_DATABASE_URL=disposable_dsn(),
         SUDO_USERNAME="local_editor_smoke",
         SUDO_PASSWORD=secrets.token_urlsafe(32),
         JWT_ACCESS_TOKEN_EXPIRE_MINUTES="8",

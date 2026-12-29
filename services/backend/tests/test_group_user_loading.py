@@ -10,8 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import event, func, insert, inspect as sa_inspect, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.admin_access.adapters.directory_service import AdminOperation
 from app.db import base
@@ -39,17 +38,15 @@ from app.models.subscription_models import SubscriptionListQuery
 from app.operator_context.adapters import BaseOperation, OperatorType
 from app.routers import group as group_routes
 from app.subscription.adapters.management import SubscriptionManagementOperation
+from tests.database import isolated_engine
+from tests.support.admins import seed_admin
 
 USERS = 30
 
 
 @pytest.fixture
 async def db_session():
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(base.Base.metadata.create_all)
 
@@ -155,7 +152,7 @@ async def _assert_literal_unicode_group_search(session):
 
 
 @pytest.mark.asyncio
-async def test_sqlite_group_search_folds_cyrillic_and_matches_literals(db_session):
+async def test_timescale_group_search_folds_cyrillic_and_matches_literals(db_session):
     await _assert_literal_unicode_group_search(db_session)
 
 
@@ -394,11 +391,12 @@ async def test_reset_all_subscriptions_data_usage_preserves_uuid_scoped_rows(db_
     db_session.add(SubscriptionUsageResetLogs(subscription_uuid=first_user, used_traffic_at_reset=7))
     await db_session.execute(update(Subscription).values(used_traffic=100, status=SubscriptionStatus.limited))
     scoped_uuids = (await db_session.scalars(select(Subscription.uuid).order_by(Subscription.uuid).limit(5))).all()
-    await db_session.execute(update(Subscription).where(Subscription.uuid.in_(scoped_uuids)).values(admin_id=1))
+    owner = await seed_admin(db_session, "scoped-owner")
+    await db_session.execute(update(Subscription).where(Subscription.uuid.in_(scoped_uuids)).values(admin_id=owner.id))
     await db_session.commit()
     counts = _record_bind_counts(db_session)
 
-    await reset_all_subscriptions_data_usage(db_session, SimpleNamespace(id=1))  # scoped to one admin's users
+    await reset_all_subscriptions_data_usage(db_session, owner)  # scoped to one admin's users
 
     statuses = lambda: select(Subscription.status, func.count()).group_by(Subscription.status)
     assert dict((await db_session.execute(statuses())).all()) == {
@@ -419,9 +417,7 @@ async def test_reset_all_subscriptions_data_usage_preserves_uuid_scoped_rows(db_
 async def test_admin_bulk_activate_and_disable_sync_users_without_usage_logs_or_inbound_queries(
     db_session, monkeypatch, how
 ):
-    admin = Admin(username="adm", hashed_password="x")
-    db_session.add(admin)
-    await db_session.flush()
+    admin = await seed_admin(db_session, "adm")
     before = SubscriptionStatus.disabled if how == "activate" else SubscriptionStatus.active
     await db_session.execute(update(Subscription).values(admin_id=admin.id, status=before))
     await db_session.commit()

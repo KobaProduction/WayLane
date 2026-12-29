@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.models.admin import AdminDetails
-from app.traffic_ranking.adapters import SqlTrafficReader
+from app.traffic_ranking.adapters import SqlTrafficReader, peer_breakdown
 from app.traffic_ranking.application import TrafficReport, report
 from app.traffic_ranking.domain import (
     Filters,
@@ -25,6 +25,7 @@ from app.traffic_ranking.domain import (
 )
 
 from .authentication import require_owner
+from .report_timezone import report_timezone
 
 router = APIRouter()
 
@@ -36,9 +37,11 @@ class RankingRequest(BaseModel):
     all_time: bool = False
     group_by: Group = "subscription"
     period: Period = "day"
+    timezone: str = Field("UTC", max_length=100)
     sort: Sort = "total_bytes"
     subscription_uuid: UUID | None = None
     node_uuid: UUID | None = None
+    peer_id: str | None = Field(None, pattern="^[0-9a-f]{32}$")
     status: Status | None = None  # Current subscription status, never an inferred historical status.
     exclude_node_uuids: str | None = Field(None, max_length=7600)
     exclude_subscription_uuids: str | None = Field(None, max_length=7600)
@@ -46,6 +49,8 @@ class RankingRequest(BaseModel):
     offset: int = Field(0, ge=0, le=1_000_000)
 
     def plan(self, now: datetime) -> Ranking:
+        if self.peer_id and not (self.node_uuid and self.subscription_uuid):
+            raise ValueError("A peer requires both node_uuid and subscription_uuid")
         filters = Filters(
             report_window(self.start, self.end, self.all_time, now),
             self.node_uuid,
@@ -53,8 +58,9 @@ class RankingRequest(BaseModel):
             self.status,
             excluded_ids(self.exclude_node_uuids),
             excluded_ids(self.exclude_subscription_uuids),
+            self.peer_id,
         )
-        return Ranking(filters, self.group_by, self.period, self.sort, self.limit, self.offset)
+        return Ranking(filters, self.group_by, self.period, self.sort, self.limit, self.offset, report_timezone(self.timezone))
 
 
 class ByteCounts(BaseModel):
@@ -65,6 +71,7 @@ class ByteCounts(BaseModel):
 
 
 class RankRow(ByteCounts):
+    has_peers: bool
     id: str
     name: str
     status: Status | None
@@ -118,10 +125,25 @@ def _wire_report(result: TrafficReport) -> TrafficRanking:
         coverage_start=summary.first_observed, coverage_end=result.coverage_end,
         total_groups=summary.total_groups, total_upload=str(counts.upload), total_download=str(counts.download),
         total_bytes=str(counts.total), sample_count=counts.samples, has_more=result.has_more,
-        rows=[RankRow(id=row.id, name=row.name, status=row.status, **_wire_counts(row.counts)) for row in result.rows],
+        rows=[RankRow(id=row.id, name=row.name, status=row.status, has_peers=row.has_peers, **_wire_counts(row.counts)) for row in result.rows],
         buckets=[ObservedPeriod(period_start=row.observation.start, incomplete=row.incomplete,
                                 **_wire_counts(row.observation.counts)) for row in result.buckets],
     )
+
+
+@router.get("/tunnel-usage")
+async def tunnel_usage(
+    node_uuid: UUID, subscription_uuid: UUID,
+    start: datetime | None = None, end: datetime | None = None, all_time: bool = False,
+    db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_owner),
+    offset: int = Query(0, ge=0, le=1_000_000), limit: int = Query(25, ge=1, le=100),
+):
+    """Directional traffic for managed peers on a single server and subscription."""
+    try:
+        window = report_window(start, end, all_time, datetime.now(UTC))
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await peer_breakdown(db, node_uuid, subscription_uuid, window, offset, limit)
 
 
 @router.get("/traffic-ranking", response_model=TrafficRanking)

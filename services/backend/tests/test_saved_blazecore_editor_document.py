@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.composable_presets import adapters as presets
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
@@ -39,6 +39,7 @@ from app.routers.saved_core_configs import (
     save_blazecore_editor_document,
 )
 from tests.core_editor_fixtures import append_modern_entries, modern_draft, read_modern_entries
+from tests.database import isolated_engine
 from tests.test_saved_blazecore_protected_json import group, listener
 
 
@@ -46,7 +47,7 @@ def test_legacy_draft_is_not_silently_converted_by_modern_editor(tmp_path, monke
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'unsupported.db'}")
+        engine = isolated_engine()
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
@@ -112,7 +113,7 @@ def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_pat
         }])
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'binding-document.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -189,17 +190,14 @@ def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_pat
                 assert await repository.list_preset_bindings(db, identifier) == []
 
                 # A DB write failure after the Core CAS must roll back both tables.
-                await db.execute(text("""
-                    CREATE TRIGGER reject_binding BEFORE INSERT ON blazecore_preset_bindings
-                    BEGIN SELECT RAISE(FAIL, 'test rejection'); END
-                """))
+                await db.execute(text("ALTER TABLE blazecore_preset_bindings ADD CONSTRAINT reject_binding CHECK (false) NOT VALID"))
                 await db.commit()
                 with pytest.raises(HTTPException) as atomic_error:
                     await save_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert atomic_error.value.status_code == 409
                 assert (await repository.saved_row(db, identifier))["revision"] == 1
                 assert await repository.list_preset_bindings(db, identifier) == []
-                await db.execute(text("DROP TRIGGER reject_binding"))
+                await db.execute(text("ALTER TABLE blazecore_preset_bindings DROP CONSTRAINT reject_binding"))
                 await db.commit()
 
                 owner = SimpleNamespace(is_owner=True)
@@ -328,7 +326,7 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'editor.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -440,7 +438,7 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
     ]
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'typed-inbounds.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -532,7 +530,7 @@ def test_editor_document_reassigns_routes_before_staging_native_group_removal(tm
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'entry-remove.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -582,7 +580,7 @@ def test_editor_document_stages_native_listener_removal_in_the_same_save(tmp_pat
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'listener-remove.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -620,7 +618,7 @@ def test_editor_document_native_append_and_replace_are_ordered_in_one_draft(tmp_
             "operation": "native_entries_append", "entries": [], "unexpected": True,
         }])
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'native-entry-document.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -674,7 +672,7 @@ def test_editor_document_http_adapter_reports_conflict_and_invalid_native_change
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'http-editor.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

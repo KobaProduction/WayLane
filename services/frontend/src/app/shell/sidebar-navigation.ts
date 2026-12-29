@@ -53,7 +53,6 @@ function settingsItems(admin: SidebarAdmin): NavigationItem[] {
     ...visible(mayUpdateSettings && hasPermission(admin, 'settings', 'read_general'),
       { title: 'settings.general.title', url: '/settings/general', icon: Settings }),
     ...visible(mayUpdateSettings && hasPermission(admin, 'settings', 'read'),
-      { title: 'settings.trafficAccounting.title', url: '/settings/traffic-accounting', icon: Activity },
       { title: 'settings.cleanup.title', url: '/settings/cleanup', icon: Database }),
     ...visible(canManageResource(admin, 'cores', ['update']), { title: 'nodes.tlsNav', url: '/settings/tls', icon: Lock }),
     ...visible(isOwner(admin), { title: archiveSettingsTitle, url: archiveSettingsPath, icon: Archive }),

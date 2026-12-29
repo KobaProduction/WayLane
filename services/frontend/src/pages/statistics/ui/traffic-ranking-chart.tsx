@@ -1,55 +1,97 @@
+import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TrafficDirection, TrafficRanking } from '@/entities/usage-analytics'
-import { byteLabel, chartBars, readableBytes } from '../model/traffic-ranking'
+import { localInput, localMidnight } from '@/entities/usage-analytics'
+import { formatBytes } from '@/shared/lib/formatByte'
+import { compactUuidLabel } from '@/shared/lib/compact-identifier'
+import { plotTraffic, type PlotSeries, type TrafficPlot } from '../model/traffic-plot'
 
-const fmtUtc = (value: string) => value.slice(0, 16).replace('T', ' ')
-const ticks = [0, 25, 50, 75, 100]
+type Props = { series: PlotSeries[]; start: string; end: string; hourly: boolean; lines: boolean; onDay: (start: string, end: string) => void }
 
-function HistoryPlot({ bars }: { bars: ReturnType<typeof chartBars> }) {
-  const { t } = useTranslation()
-  return <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img"
-    aria-label={t('trafficHistory.chartLabel')}
-    className="h-52 w-full rounded border bg-muted/20 text-primary sm:h-64">
-    {ticks.slice(1, -1).map(y => <line key={y} x1={0} x2={100} y1={y} y2={y}
-      stroke="currentColor" strokeOpacity={0.19} vectorEffect="non-scaling-stroke" />)}
-    {bars.map(bar => {
-      const height = bar.value === '0' ? 0.6 : Math.max(0.6, bar.height)
-      const interval = bar.incomplete ? ' (' + t('trafficHistory.incomplete') + ')' : ''
-      return <rect key={bar.key} data-measured-zero={bar.value === '0' || undefined} data-incomplete={bar.incomplete || undefined}
-        x={bar.x + bar.width * 0.06} y={100 - height} width={bar.width * 0.88} height={height} fill="currentColor"
-        fillOpacity={bar.incomplete ? 0.3 : 1} stroke={bar.incomplete ? 'currentColor' : undefined}
-        strokeDasharray={bar.incomplete ? '3 2' : undefined} vectorEffect="non-scaling-stroke">
-        <title>{fmtUtc(bar.key) + ' UTC: ' + byteLabel(bar.value) + interval}</title>
-      </rect>
-    })}
+const Layers = memo(function Layers({ plot, lines }: { plot: TrafficPlot; lines: boolean }) {
+  return <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true" className="absolute inset-0 size-full overflow-visible">
+    {plot.layers.map(layer => <g key={layer.id} fill={layer.color}>
+      {lines ? <>
+        <path d={layer.line} fill="none" stroke={layer.color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        <path d={layer.dots} />
+      </> : <path d={layer.bars} />}
+      {!lines && layer.partial && <path d={layer.partial} data-incomplete="true" opacity=".55" stroke={layer.color}
+        strokeWidth="1.5" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />}
+    </g>)}
   </svg>
-}
+})
 
-function ByteAxis({ max }: { max: bigint }) {
-  return <div aria-hidden="true" className="flex flex-col justify-between pb-px text-right text-xs text-muted-foreground">
-    {ticks.map(tick => <span className="whitespace-nowrap" key={tick}>{readableBytes(String(max * BigInt(100 - tick) / 100n))}</span>)}
-  </div>
-}
-
-function TimeAxis({ start, end }: { start: string; end: string }) {
-  return <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-    <time dateTime={start}>{fmtUtc(start)} UTC</time>
-    <time dateTime={end}>{fmtUtc(end)} UTC</time>
-  </div>
-}
-
-export function RankingChart({ data, metric, start, end }: {
-  data: TrafficRanking; metric: TrafficDirection; start: string; end: string
-}) {
+function Hover({ plot, index, hourly }: { plot: TrafficPlot; index: number; hourly: boolean }) {
   const { t } = useTranslation()
-  const bars = chartBars(data.buckets, metric, start, end, data.period)
-  if (!bars.length) return <p role="status" className="text-sm text-muted-foreground">{t('trafficHistory.empty')}</p>
-  const max = bars.reduce((largest, bar) => BigInt(bar.value) > largest ? BigInt(bar.value) : largest, 0n)
-  return <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-stretch gap-x-2 gap-y-2 sm:gap-x-3">
-    <ByteAxis max={max} />
-    <HistoryPlot bars={bars} />
-    <div />
-    <TimeAxis start={start} end={end} />
-    {bars.some(bar => bar.incomplete) && <p className="col-span-2 text-xs text-muted-foreground">{t('trafficHistory.partialExplanation')}</p>}
+  const point = plot.points[index]
+  if (!point) return null
+  return <div className="pointer-events-none absolute inset-y-0 z-10 border-s border-foreground/30" style={{ left: point.x + '%' }}>
+    <div role="status" className="absolute top-2 w-max max-w-48 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+      style={point.x > 50 ? { right: 5 } : { left: 5 }}>
+      <p className="mb-1 font-medium">{point.label}</p>
+      {point.incomplete && <p className="mb-1 text-muted-foreground">{t('trafficHistory.incomplete')}</p>}
+      {plot.layers.map(layer => <div key={layer.id} className="flex items-center gap-2 py-0.5">
+        <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: layer.color }} />
+        <span className="truncate">{compactUuidLabel(layer.label)}</span>
+        <b className="ms-auto whitespace-nowrap">{layer.values.has(point.time) ? formatBytes(Number(layer.values.get(point.time))) : '—'}</b>
+      </div>)}
+      {!hourly && <p className="mt-1 text-primary">{t('statisticsSections.hours')} ↗</p>}
+    </div>
+  </div>
+}
+
+function moveCursor(key: string, index: number, last: number) {
+  switch (key) {
+    case 'Home': return 0
+    case 'End': return last
+    case 'ArrowLeft': return Math.max(0, index - 1)
+    case 'ArrowRight': return Math.min(last, index + 1)
+    default: return null
+  }
+}
+
+export function RankingChart({ series, start, end, hourly, lines, onDay }: Props) {
+  const { t, i18n } = useTranslation()
+  const [index, setIndex] = useState(-1)
+  const plot = useMemo(() => plotTraffic(series, start, end, hourly, i18n.language), [series, start, end, hourly, i18n.language])
+  const last = plot.points.length - 1
+  const active = plot.points[index]
+  const drill = (i: number) => {
+    const point = plot.points[i]
+    if (hourly || !point) return
+    const from = Math.max(point.time, Date.parse(start))
+    const to = Math.min(localMidnight(point.time, 1), Date.parse(end))
+    onDay(localInput(from), localInput(to))
+  }
+  if (last < 0) return <p className="py-12 text-center text-sm text-muted-foreground">{t('trafficHistory.empty')}</p>
+  return <div dir="ltr" className="relative my-4 ms-16 me-3 h-48 text-[11px] tabular-nums text-muted-foreground">
+    {[0, 1, 2, 3, 4].map(tick => <div key={tick} className="absolute w-full border-t border-dashed" style={{ bottom: tick * 25 + '%' }}>
+      <span className="absolute right-full -translate-y-1/2 pe-2 whitespace-nowrap">{formatBytes(plot.max * tick / 4, 1)}</span>
+    </div>)}
+    <div className="absolute inset-0 cursor-crosshair touch-pan-y rounded outline-offset-2 focus-visible:outline-primary"
+      role="slider" aria-label={t('trafficHistory.chartLabel')} tabIndex={0} aria-valuemin={0} aria-valuemax={last}
+      aria-valuenow={active ? index : 0} aria-valuetext={(active ?? plot.points[0]).label}
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        drill(plot.at((event.clientX - rect.left) / rect.width * 100))
+      }}
+      onKeyDown={e => {
+        if (e.key === 'Enter') return drill(index)
+        if (e.key === 'Escape') return setIndex(-1)
+        const next = moveCursor(e.key, index, last)
+        if (next === null) return
+        e.preventDefault()
+        setIndex(next)
+      }}
+      onPointerMove={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setIndex(plot.at((event.clientX - rect.left) / rect.width * 100))
+      }}
+      onFocus={() => setIndex(last)} onBlur={() => setIndex(-1)} onPointerLeave={() => setIndex(-1)}>
+      <Layers plot={plot} lines={lines} />
+      <Hover plot={plot} index={index} hourly={hourly} />
+    </div>
+    <div className="absolute top-full mt-2 flex w-full justify-between">
+      {plot.ticks.map((label, i) => <span key={i} className={i % 2 ? 'hidden sm:inline' : ''}>{label}</span>)}
+    </div>
   </div>
 }

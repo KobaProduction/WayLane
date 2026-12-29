@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRoutingGraph } from '../../model/use-routing-graph'
-import { canInsertInto, groupControls, egressLabels, egressRows, singleTunnel, isProfiledDirect, type EgressSection } from '../../lib/egress-sections'
+import { canInsertInto, groupControls, egressLabels, egressRows, managedDirect, singleTunnel, isProfiledDirect, type EgressSection } from '../../lib/egress-sections'
 import { NamedPaths } from './named-paths'
 import { RenameObjectDialog } from './rename-object-dialog'
 import { EndpointDialog } from './endpoint-dialog'
@@ -17,6 +17,7 @@ import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { useOutboundLatency } from '../shared/outbound-latency'
 import { EndpointTable } from '../shared/endpoint-table'
 import type { ProtocolAction } from '../../model/endpoint-catalog'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
@@ -321,12 +322,13 @@ function outboundActions({ state, commands }: Section): ProtocolAction[] {
   ]
 }
 
-function describeGroup(group: NativeGroup, { usage, tr }: OutboundState) {
+function describeGroup(group: NativeGroup, { graph, usage, tr }: OutboundState) {
   const direct = isProfiledDirect(group)
   const protocols = direct ? [tr('antiDpiTitle')] : egressLabels(group)
   return {
     name: group.name, protocols: protocols.length ? protocols : [tr('outboundNativeChain')],
-    usage: usage.get(group.name) ?? 0, searchAliases: direct ? undefined : group.strategy,
+    usage: group === managedDirect ? graph?.inbounds.filter(item => item.mode === 'direct').length ?? 0 : usage.get(group.name) ?? 0,
+    searchAliases: direct ? undefined : group.strategy,
   }
 }
 
@@ -334,6 +336,7 @@ function OutboundGroupTable({ state, commands, rows }: Section & { rows: NativeG
   const { graph, canStage, directEdit, sourceRevision, onBulkRemove, setEndpoint, tr, setRenaming,
     pending, usage, setSelected, setRemoveGroup, canEdit, capabilities } = state
   const { openGroup } = commands
+  const test = useOutboundLatency(state.configId, rows.map(group => group.name), sourceRevision)
   if (!graph) return null
   const editable = canStage && !pending && graph.revision === sourceRevision
   function blockers(group: NativeGroup) {
@@ -341,7 +344,8 @@ function OutboundGroupTable({ state, commands, rows }: Section & { rows: NativeG
     if (!refs.length && usage.get(group.name)) return [group.name + ' · ' + tr('nativeGroupRemoveLinked')]
     return refs.map(ref => group.name + ' → ' + tr(`dependency_${ref.kind}`) + ' · ' + ref.name)
   }
-  const actions = (group: NativeGroup) => [
+  const actions = (group: NativeGroup) => group === managedDirect ? [test.action(group.name)] : [
+    ...(state.tab === 'outbounds' ? [test.action(group.name)] : []),
     ...(directEdit && editable ? [{ key: 'rename', label: tr('renameObject'), onSelect: () => setRenaming(group.name) }] : []),
     { key: 'details', label: tr('outboundDetailsTitle'),
       icon: <Eye className="size-4 shrink-0" aria-hidden />, onSelect: () => openGroup(group) },
@@ -355,14 +359,17 @@ function OutboundGroupTable({ state, commands, rows }: Section & { rows: NativeG
     editable={editable} inline={{ rows, open: openGroup, actions, blockers }} onBulkRemove={onBulkRemove}
     onStage={state.onStageEndpoint} onDirty={state.onDirtyChange} />
   return <>
-    <EndpointTable direction="outbound" data={rows} describe={group => describeGroup(group, state)}
+    {test.dialog}
+    <EndpointTable toolbarActions={test.button} direction="outbound" data={rows} describe={group => describeGroup(group, state)}
       protocols={editable ? outboundActions({ state, commands }) : undefined}
-      enableSelection={editable} removalBlockers={index => blockers(rows[index])}
+      enableSelection={editable && rows.some(group => group !== managedDirect)}
+      canSelectRow={group => group !== managedDirect} removalBlockers={index => blockers(rows[index])}
       onBulkRemove={indices => onBulkRemove(indices.map(index => ({
         operation: 'native_entry_remove', kind: 'group', name: rows[index].name,
       })))}
       getRowId={group => group.name}
       onRowClick={group => {
+        if (group === managedDirect) return test.single(group.name)
         const tunnel = singleTunnel(group)
         if (editable && tunnel) state.setHopEdit(tunnel)
         else if (editable && isProfiledDirect(group)) state.setDirect({ name: group.name })

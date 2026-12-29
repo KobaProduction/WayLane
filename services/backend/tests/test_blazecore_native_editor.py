@@ -10,7 +10,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
@@ -37,6 +37,7 @@ from app.db.models import (
     node_agent_blazecore_profiles,
     node_agent_registrations,
 )
+from tests.database import isolated_engine
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
                 BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
@@ -187,7 +188,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/native.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

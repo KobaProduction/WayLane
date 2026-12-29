@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -21,6 +22,69 @@ type nodeRuntimeMetrics struct {
 	DiskFreeBytes        uint64  `json:"disk_free_bytes"`
 	Load1                float64 `json:"load_1"`
 	UptimeSeconds        float64 `json:"uptime_seconds"`
+}
+
+const cpuCapability = "node.cpu-usage.v1"
+
+type cpuTicks struct{ total, idle uint64 }
+
+// Linux guest ticks already contribute to user/nice. Treat iowait as idle.
+func parseCPUTicks(source string) (cpuTicks, bool) {
+	line, _, _ := strings.Cut(source, "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 9 || fields[0] != "cpu" {
+		return cpuTicks{}, false
+	}
+	var value cpuTicks
+	for i, raw := range fields[1:9] {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || ^uint64(0)-value.total < n {
+			return cpuTicks{}, false
+		}
+		value.total += n
+		if i == 3 || i == 4 {
+			value.idle += n
+		}
+	}
+	return value, true
+}
+
+type cpuSampler struct {
+	mu       sync.Mutex
+	previous cpuTicks
+}
+
+func (s *cpuSampler) measure(source string) (float64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next, ok := parseCPUTicks(source)
+	if !ok {
+		return 0, false
+	}
+	prev := s.previous
+	s.previous = next
+	if prev.total == 0 || next.total <= prev.total || next.idle < prev.idle {
+		return 0, false
+	}
+	total, idle := next.total-prev.total, next.idle-prev.idle
+	if idle > total {
+		return 0, false
+	}
+	return 100 * float64(total-idle) / float64(total), true
+}
+
+func (s *cpuSampler) observe(payload map[string]any) {
+	metrics, ok := payload["machine_metrics"].(map[string]any)
+	if !ok {
+		return
+	}
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return
+	}
+	if percent, valid := s.measure(string(data)); valid {
+		metrics["cpu_percent"] = percent
+	}
 }
 
 func parseProcMemory(source string) (uint64, uint64) {

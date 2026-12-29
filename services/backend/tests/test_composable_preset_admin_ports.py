@@ -39,14 +39,14 @@ def test_replace_conflicts_precede_any_document_validation_and_valid_update_uses
         draft = BlockDraft("new", "blazecore", "tls-pair", {"fixture": "private"})
         with pytest.raises(PresetConflict, match="updated"):
             await service(port).replace("target", 5, draft)
-        assert port.mock_calls == [call.lock(), call.get("target", lock=True)]
+        assert port.mock_calls == [call.get("target", lock=True)]
         port.reset_mock()
         port.validate.return_value = [{"kind": "tls", "id": TLS_ID}]
         port.replace.return_value = True
         port.after_write.return_value = {"id": "target", "revision": 7}
         assert await service(port).replace("target", 6, draft) == {"id": "target", "revision": 7}
         assert port.mock_calls == [
-            call.lock(), call.get("target", lock=True), call.validate("target", draft),
+            call.get("target", lock=True), call.validate("target", draft),
             call.replace("target", 6, draft, port.validate.return_value), call.after_write("target"),
         ]
         port.reset_mock()
@@ -94,7 +94,7 @@ def test_tls_reuses_only_an_exact_template_and_rolls_back_a_failed_creation():
         port.matches_template.return_value = True
         assert await service(port).ensure_tls_pair(TLS_ID) == candidate.metadata
         assert port.mock_calls == [
-            call.lock(), call.tls_name(TLS_ID), call.list(), call.matches_template(candidate, tls_pair_document(TLS_ID)),
+            call.tls_name(TLS_ID), call.list(), call.matches_template(candidate, tls_pair_document(TLS_ID)),
         ]
         port.reset_mock()
         port.matches_template.return_value = False

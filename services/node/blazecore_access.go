@@ -297,6 +297,16 @@ func (d *blazeCoreDriver) ReadAccess(ctx context.Context) (uint64, map[string]an
 		payload["applied_sync_id"] = r.ID
 	}
 	d.reportPeerSync(state, runtime, payload)
+	supported, supportErr := m.supportsPeerTraffic(ctx)
+	payload["peer_traffic_ready"] = supportErr == nil && supported
+	if d.peers != nil && payload["peer_sync_id"] != nil {
+		labels := append(d.peers.peers[:len(d.peers.peers):len(d.peers.peers)], d.peers.retired...)
+		if rows, readErr := m.peerUsage(ctx, runtime, labels); readErr != nil {
+			payload["peer_usage_gap"] = true
+		} else if rows != nil {
+			payload["peer_usage"] = rows
+		}
+	}
 	if err = d.reportScopes(ctx, state, m, runtime, payload); err != nil {
 		return 0, nil, err
 	}

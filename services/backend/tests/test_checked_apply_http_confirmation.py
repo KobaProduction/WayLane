@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_apply.application import CheckedApply
 from app.blazecore_apply.domain import ApplyConflict, RevisionKey
@@ -21,6 +21,7 @@ from app.db.models import blazecore_apply_plans, node_agent_registrations
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
 from app.routers.saved_core_configs import router
+from tests.database import isolated_engine
 
 
 def test_confirmation_replay_precedes_disruption_and_fresh_confirmation_never_writes():
@@ -51,7 +52,7 @@ def test_confirmation_replay_precedes_disruption_and_fresh_confirmation_never_wr
 
 def test_http_applies_only_after_ack_and_replays_accepted_exact_operation(tmp_path, monkeypatch):
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'confirmation.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         app = FastAPI()
         app.include_router(router)

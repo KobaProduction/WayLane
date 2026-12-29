@@ -34,6 +34,7 @@ from app.db import get_db
 from app.models.admin import AdminDetails
 
 from .authentication import require_owner
+from .report_timezone import report_timezone
 from .traffic_ranking import router as traffic_ranking_router
 
 router = APIRouter(prefix="/api/business-analytics", tags=["Business Analytics"])
@@ -90,6 +91,7 @@ async def node_history(
     start: datetime | None = None,
     end: datetime | None = None,
     period: Literal["hour", "day"] = "day",
+    timezone: str = "UTC",
     node_ids: str | None = None,
     exclude_node_ids: str | None = None,
     exclude_subscription_uuids: str | None = None,
@@ -100,7 +102,7 @@ async def node_history(
     with _report_request():
         window = report_window(start, end, _utc_now)
         plan = history_plan(window, period, node_ids, exclude_node_ids, exclude_subscription_uuids)
-        return await read_node_history(SqlAnalyticsReports(db), plan)
+        return await read_node_history(SqlAnalyticsReports(db, report_timezone(timezone)), plan)
 
 
 @router.get("/devices")
@@ -125,6 +127,7 @@ async def subscription_node_traffic_series(
     start: datetime | None = None,
     end: datetime | None = None,
     period: Literal["hour", "day"] = "day",
+    timezone: str = "UTC",
     subscription_uuid: UUID | None = None,
     node_id: int | None = Query(None, gt=0),
     exclude_node_ids: str | None = None,
@@ -137,4 +140,4 @@ async def subscription_node_traffic_series(
         dimension = series_dimension(node_id, subscription_uuid)
         window = report_window(start, end, _utc_now)
         filters = traffic_filters(window, node_id, subscription_uuid, exclude_node_ids, exclude_subscription_uuids)
-        return await read_usage_series(SqlAnalyticsReports(db), SeriesPlan(filters, period, dimension))
+        return await read_usage_series(SqlAnalyticsReports(db, report_timezone(timezone)), SeriesPlan(filters, period, dimension))

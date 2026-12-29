@@ -22,7 +22,7 @@ def test_postgres_and_valkey_are_independent_and_never_host_published():
     assert set(base["services"]) == {"waylane-postgres", "waylane-valkey"}
     assert set(adapter["services"]) == {"waylane-postgres", "waylane-valkey"}
     service = base["services"]["waylane-postgres"]
-    assert service["image"] == "postgres:17-alpine"
+    assert service["image"].startswith("timescale/timescaledb:2.32.3-pg17@sha256:")
     assert service["environment"] == {
         "POSTGRES_USER": "${POSTGRES_USERNAME:-waylane}",
         "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD:?}",

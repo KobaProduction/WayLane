@@ -1,7 +1,7 @@
 # Backend with owned PostgreSQL and PgBouncer
 
 A single Compose resource owns three steady-state services: backend,
-PostgreSQL 17 and a private, non-root PgBouncer. No frontend and NO VPN node.
+TimescaleDB on PostgreSQL 17 and a private, non-root PgBouncer. No frontend and NO VPN node.
 The existing backend with external PostgreSQL remains independently available
 under `services/backend/docker-compose.yaml`.
 

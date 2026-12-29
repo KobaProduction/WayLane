@@ -205,7 +205,7 @@ async def remove_shared_ghcr_token(
     return await clear_shared_ghcr(db)
 
 
-@node_registry_router.get("/nodes")
+@node_registry_router.get("/nodes", response_model=dict[str, list[NodeRegistrationView]])
 async def list_registrations(
     db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("nodes", "read"))
 ):
@@ -276,7 +276,7 @@ async def core_node_assignments(
     _: AdminDetails = Depends(require_permission("nodes", "read")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    """Sanitized Xray Core assignments, not an outbound latency measurement."""
+    """List assigned Xray nodes and their readiness for a targeted deployment."""
     with reports(db) as query:
         return await query.assignments(core_id)
 
@@ -315,7 +315,7 @@ async def autonomous_xray_usage_hours(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("nodes", "stats")),
 ):
-    """Bounded per-Node and per-Subscription Xray history, not live link speed."""
+    """Hourly Xray and BlazeCore traffic by Node and subscription."""
     with reports(db) as query:
         return await query.hours(str(node_uuid) if node_uuid is not None else None, subscription_uuid, days)
 

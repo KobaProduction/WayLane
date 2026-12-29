@@ -92,7 +92,8 @@ async function routeRequest(route, origin, admin, state, allowMutation) {
     device_limit: 3, effective_device_limit: 3, inherited_device_tracking: true, inherited_device_limit: 5,
   } })
   if (path === '/api/subscriptions/' + fixtureUuid + '/devices') return route.fulfill({ json: {
-    devices: [{ hwid: 'demo-hwid', device_model: 'Fixture device' }], count: 1,
+    devices: [{ hwid: 'demo-hwid', device_model: 'Fixture device',
+      tunnel_traffic: { upload: '10485760', download: '20971520', peers: 2 } }], count: 1,
   } })
   if (path === '/api/subscriptions/' + fixtureUuid + '/links') return route.fulfill({ json: fixtureLinks })
   return route.fulfill({ json: { items: [], total: 0, settings: {}, notification_settings: {} } })
@@ -225,6 +226,8 @@ async function checkSubscriptionPanels(browser, origin) {
   await expiry.fill('2032-04-04T11:00')
   await tab('subscriptionManageDevices').click()
   await detail.getByText('Fixture device').waitFor()
+  await detail.getByText(/WireGuard \/ AmneziaWG history · Peers 2/).waitFor()
+  await detail.getByText(/30 MiB/).waitFor()
   await reset().click()
   await detail.getByRole('alert').getByText(label('subscriptionResetDevicesWarning')).waitFor()
   await action(detail, 'cancel').click()

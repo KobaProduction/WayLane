@@ -11,6 +11,7 @@ from scripts.reconcile_legacy_waylane_revision import (
     RevisionReconciliationError,
     reconcile_revision,
 )
+from tests.database import isolated_url
 
 
 @pytest.mark.parametrize("starting_revision,should_succeed", [
@@ -22,7 +23,7 @@ from scripts.reconcile_legacy_waylane_revision import (
 def test_preview_revision_requires_matching_schema_and_only_changes_stamp(
     tmp_path, starting_revision, should_succeed
 ):
-    database_url = f"sqlite+aiosqlite:///{tmp_path / 'preview.db'}"
+    database_url = isolated_url()
 
     async def exercise():
         engine = create_async_engine(database_url)

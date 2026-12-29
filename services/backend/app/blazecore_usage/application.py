@@ -6,12 +6,27 @@ from typing import Any
 from uuid import UUID
 
 from app.blazecore_usage.domain import Observation, UsageSnapshot, decide_sample
-from app.blazecore_usage.ports import UsageStore
+from app.blazecore_usage.ports import ScopedUsageStore, UsageStore
+
+
+async def reconcile_scopes(store: ScopedUsageStore, report, clock: Callable[[], datetime]) -> bool:
+    subjects = {row[0] for scope in report.scopes.values() for row in scope.usage}
+    active = await store.lock_report(tuple(subjects))
+    if not active:
+        return False
+    now = clock()
+    # Verify the full set against the same pre-charge admission state.
+    if subjects:
+        verified = await store.verified_scopes(report, now)
+        await store.account_scopes(verified, now)
+    await store.account_peers(now)
+    await store.commit()
+    return True
 
 
 async def _apply_observations(
     store: UsageStore, snapshot: UsageSnapshot, cursors: dict[UUID, Mapping[str, Any]],
-    billing: bool, profile_revision: int | None, admitted: dict[UUID, str], now: datetime,
+    profile_revision: int | None, admitted: dict[UUID, str], now: datetime,
 ) -> bool:
     quota_reached = False
     for sample in snapshot.subjects:
@@ -20,7 +35,7 @@ async def _apply_observations(
             continue
         decision = decide_sample(
             previous, Observation(snapshot.revision, snapshot.sync_id, sample.expires_at), now, sample.uplink,
-            sample.downlink, billing_enabled=billing, active_profile_revision=profile_revision,
+            sample.downlink, active_profile_revision=profile_revision,
             admitted_credential_digest=admitted.get(sample.subscription),
         )
         if decision is None:
@@ -32,13 +47,14 @@ async def _apply_observations(
 
 
 async def reconcile_usage(store: UsageStore, snapshot: UsageSnapshot, clock: Callable[[], datetime]) -> bool:
-    billing, active = await store.lock_report(tuple(sample.subscription for sample in snapshot.subjects))
+    active = await store.lock_report(tuple(sample.subscription for sample in snapshot.subjects))
     if not active:
         return False
     cursors = await store.lock_cursors()
     now = clock()
-    revision, admitted = await store.eligible_profile(snapshot.runtime_generation, now) if billing else (None, {})
-    if await _apply_observations(store, snapshot, cursors, billing, revision, admitted, now):
+    revision, admitted = await store.eligible_profile(snapshot.runtime_generation, now)
+    if await _apply_observations(store, snapshot, cursors, revision, admitted, now):
         await store.request_reconcile()
+    await store.account_peers(now)
     await store.commit()
     return True

@@ -5,21 +5,7 @@ does not authorize a live restore, migration, rollout, or node operation.
 
 ## What the repository gate proves
 
-The regular offline Backend suite includes
-[the MCP restore rehearsal](../services/backend/tests/test_mcp_restore_rehearsal.py).
-It creates its own SQLite database and an independent pre-MCP and post-MCP
-copy using SQLite's backup API. It runs the normal startup migration phase,
-Alembic upgrade to head, against the copies. It checks that:
-
-- The pre-MCP bundle can reopen the pre-MCP copy and a forward upgrade
-  preserves an existing encrypted configuration.
-- The pre-MCP bundle is incompatible with the post-MCP copy. Even a direct
-  migration attempt fails without changing the schema, the encrypted
-  configuration or either of the two synthetic proposal receipts.
-- The matching current bundle can reopen the restored copy without changing
-  those records or the revision, and the original remains untouched.
-
-The required disposable PostgreSQL suite also includes
+The required disposable PostgreSQL suite includes
 [the PostgreSQL clone rehearsal](../services/backend/tests/test_mcp_restore_rehearsal_postgres.py).
 It uses only the explicit loopback CI database and role; the role needs to be
 able to create fresh fixture databases. It allocates a generated empty database

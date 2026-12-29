@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_catalog_records.adapters import read_catalog_page
 from app.core_catalog_records.domain import CatalogPageQuery
@@ -56,6 +56,7 @@ from app.models.admin import AdminDetails, AdminRoleData
 from app.models.core import CoreListQuery, CoreSimpleListQuery
 from app.routers.authentication import get_current
 from app.routers.core import router
+from tests.database import isolated_engine, isolated_url
 
 
 @pytest.fixture(autouse=True)
@@ -112,7 +113,7 @@ async def _round_trip(engine):
 
 @pytest.mark.asyncio
 async def test_archive_round_trip_and_disabled_membership(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'archive.db'}")
+    engine = isolated_engine()
     try:
         await _round_trip(engine)
     finally:
@@ -127,7 +128,7 @@ async def test_archive_postgres(postgres_engine):
 
 @pytest.mark.asyncio
 async def test_assignment_alone_is_allowed_but_a_node_group_with_users_blocks_archive(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'node.db'}")
+    engine = isolated_engine()
     try:
         sessions, _, saved = await _seed(engine)
         node, now = str(uuid4()), datetime.now(UTC)
@@ -149,7 +150,7 @@ async def test_assignment_alone_is_allowed_but_a_node_group_with_users_blocks_ar
 
 @pytest.mark.asyncio
 async def test_visible_sources_follow_node_bindings_and_archive(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'sources.db'}")
+    engine = isolated_engine()
     try:
         await _check_sources(engine)
     finally:
@@ -213,7 +214,7 @@ async def _check_sources(engine):
 
 @pytest.mark.asyncio
 async def test_deployed_inbound_protects_the_current_xray_source(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'deployed.db'}")
+    engine = isolated_engine()
     try:
         sessions, numeric, saved = await _seed(engine)
         node, now = str(uuid4()), datetime.now(UTC)
@@ -241,7 +242,7 @@ async def test_host_totals_across_saved_inbounds(tmp_path):
     from app.core_configs_catalog.adapters.archive import set_host_visibility
     from app.core_configs_catalog.adapters.repository import saved_row, write_native_document
 
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'counts.db'}")
+    engine = isolated_engine()
     try:
         sessions, _, saved = await _seed(engine)
         async with sessions() as db:
@@ -265,7 +266,7 @@ async def test_host_totals_across_saved_inbounds(tmp_path):
 
 @pytest.mark.asyncio
 async def test_http_permissions_and_membership_added_after_menu_open(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'http.db'}")
+    engine = isolated_engine()
     sessions, numeric, _ = await _seed(engine)
     app = FastAPI()
     app.include_router(router)
@@ -306,7 +307,7 @@ async def test_http_permissions_and_membership_added_after_menu_open(tmp_path):
 
 def test_archive_migration_preserves_rows():
     migration = importlib.import_module("app.db.migrations.versions.83ed5b0d1cb7_core_catalog_archive")
-    engine = create_engine("sqlite://")
+    engine = create_engine(isolated_url(sync=True))
     tables = ("core_configs", "blazecore_saved_configs")
     with engine.begin() as conn:
         for table in tables:
@@ -324,7 +325,7 @@ def test_archive_migration_preserves_rows():
 
 @pytest.mark.asyncio
 async def test_archive_wins_against_stale_single_and_bulk_deletion(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'delete.db'}")
+    engine = isolated_engine()
     try:
         sessions, identifier, _ = await _seed(engine)
         key = int(identifier)
@@ -350,7 +351,7 @@ async def test_archive_wins_against_stale_single_and_bulk_deletion(tmp_path):
 async def test_assigned_hosts_keep_listener_snapshots_and_exclusions(tmp_path):
     from app.core_configs_catalog.adapters.repository import saved_row, write_native_document
 
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'snapshots.db'}")
+    engine = isolated_engine()
     try:
         sessions, numeric, saved = await _seed(engine)
         node, other, now = str(uuid4()), str(uuid4()), datetime.now(UTC)

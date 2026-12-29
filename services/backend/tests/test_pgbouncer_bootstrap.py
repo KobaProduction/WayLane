@@ -1,10 +1,8 @@
 """Verify pooler bootstrap without exposing secrets or requiring Docker."""
 import importlib.util
-import os
 from pathlib import Path
 
 import pytest
-
 
 SOURCE = Path(__file__).resolve().parents[3] / "deploy/compose/pgbouncer/start.py"
 

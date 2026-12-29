@@ -5,7 +5,6 @@ from pydantic import Field, SecretStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Admin
 from app.models.admin import AdminDetails
 from app.models.settings import AdminSubscriptionSettings
@@ -65,7 +64,6 @@ async def update_settings(
 ):
     config = AdminSubscriptionSettings.model_validate(body.model_dump(exclude={"signing_secret", "edit_version"}))
     try:
-        await begin_immediate_if_sqlite(db)
         configured, version = await save_owner_settings(
             db, admin_id, config, body.signing_secret, private_allowed=admin.is_owner, expected_version=body.edit_version,
         )

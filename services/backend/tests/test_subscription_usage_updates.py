@@ -99,7 +99,6 @@ def test_update_users_status_does_not_refresh_users_individually(due_count):
 
     asyncio.run(_update_status())
     sql = [statement.lstrip().upper() for statement in statements]
-    sql = [statement for statement in sql if statement != "BEGIN IMMEDIATE"]
 
     # One locked batch eligibility read, one batched relationship read, then
     # one bulk UPDATE and one durable watermark write for either batch size.

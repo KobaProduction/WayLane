@@ -40,7 +40,6 @@ from app.db.compiles_types import (
     CaseSensitiveString,
     DaysDiff,
     EnumArray,
-    SqliteCompatibleBigInteger,
     StringArray,
     WebAuthnBinary,
     WebAuthnChallenge,
@@ -52,12 +51,12 @@ PostgresJSONB = JSON().with_variant(JSONB(none_as_null=True), "postgresql")
 
 def fk_id_column(target: str, **column_kwargs: Any):
     fk_kwargs = {key: column_kwargs.pop(key) for key in ("ondelete", "onupdate") if key in column_kwargs}
-    return mapped_column(SqliteCompatibleBigInteger, ForeignKey(target, **fk_kwargs), **column_kwargs)
+    return mapped_column(BigInteger, ForeignKey(target, **fk_kwargs), **column_kwargs)
 
 
 def fk_id_table_column(name: str, target: str, **column_kwargs: Any):
     fk_kwargs = {key: column_kwargs.pop(key) for key in ("ondelete", "onupdate") if key in column_kwargs}
-    return Column(name, SqliteCompatibleBigInteger, ForeignKey(target, **fk_kwargs), **column_kwargs)
+    return Column(name, BigInteger, ForeignKey(target, **fk_kwargs), **column_kwargs)
 
 
 def fk_uuid_column(target: str, **column_kwargs: Any):
@@ -106,7 +105,7 @@ class AdminStatus(str, Enum):
 
 
 class IdMixin(MappedAsDataclass):
-    id: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, primary_key=True, init=False, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, init=False, autoincrement=True)
 
 
 class CreatedAtOnlyMixin(MappedAsDataclass):
@@ -219,7 +218,7 @@ class AdminPasskey(Base, IdMixin):
 
 class PasskeyChallenge(Base):
     __tablename__ = "passkey_challenges"
-    id: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, primary_key=True, autoincrement=True, init=False)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, init=False)
     challenge: Mapped[bytes] = mapped_column(WebAuthnChallenge(128), unique=True)
     kind: Mapped[str] = mapped_column(String(16))
     expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
@@ -718,7 +717,7 @@ class NodeStatus(str, Enum):
 node_discovery_invitations = Table(
     "node_discovery_invitations",
     Base.metadata,
-    Column("id", SqliteCompatibleBigInteger, primary_key=True, autoincrement=True),
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
     Column("token_hash", String(64), unique=True, nullable=False),
     Column("label", String(120), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
@@ -734,11 +733,10 @@ node_agent_registrations = Table(
     Column("secret_hash", String(64), nullable=False),
     Column(
         "invitation_id",
-        SqliteCompatibleBigInteger,
-        ForeignKey("node_discovery_invitations.id", ondelete="RESTRICT"),
+            ForeignKey("node_discovery_invitations.id", ondelete="RESTRICT"),
         nullable=True,
     ),
-    Column("legacy_node_id", SqliteCompatibleBigInteger, ForeignKey("nodes.id", ondelete="SET NULL"), unique=True),
+    Column("legacy_node_id", BigInteger, ForeignKey("nodes.id", ondelete="SET NULL"), unique=True),
     Column("display_name", String(128), nullable=False),
     Column("status", String(16), nullable=False),
     Column("agent_version", String(32), nullable=False),
@@ -782,7 +780,7 @@ node_agent_xray_desired = Table(
     Column("image_version", String(32), nullable=False),
     Column("config", JSON(), nullable=True),
     Column("region", String(64), nullable=True),
-    Column("source_core_id", SqliteCompatibleBigInteger, ForeignKey("core_configs.id", ondelete="RESTRICT"), nullable=True),
+    Column("source_core_id", BigInteger, ForeignKey("core_configs.id", ondelete="RESTRICT"), nullable=True),
     Column("release_install_operation_id", String(36), nullable=True),
     Column("release_install_image", String(128), nullable=True),
     Column("release_install_observed_generation", Integer, nullable=True),
@@ -869,8 +867,7 @@ node_agent_xray_managed_inbounds = Table(
 Index("ix_node_agent_xray_managed_inbounds_tag", node_agent_xray_managed_inbounds.c.inbound_tag)
 
 
-# Read-only cumulative Xray StatsService cursors. This is not a commercial
-# billing source until live epoch/traffic acceptance and reconciliation pass.
+# Cumulative Xray cursors track observed bytes and the last confirmed quota baseline.
 # The subscription UUID remains available for forensic reads after deletion;
 # no alternate user identity is introduced.
 node_agent_xray_usage_cursors = Table(
@@ -936,6 +933,50 @@ node_agent_blazecore_scope_cursors = Table(
     Column("uplink", String(20), nullable=False),
     Column("downlink", String(20), nullable=False),
 )
+node_agent_blazecore_totals = Table(
+    "node_agent_blazecore_totals", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("uplink", BigInteger, nullable=False),
+    Column("downlink", BigInteger, nullable=False),
+)
+
+node_agent_blazecore_peer_rebase = Table(
+    "node_agent_blazecore_peer_rebase", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+)
+
+
+node_agent_blazecore_peer_cursors = Table(
+    "node_agent_blazecore_peer_cursors", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("epoch", String(36), primary_key=True),
+    Column("detail_id", String(20), primary_key=True),
+    Column("peer_id", String(32), nullable=False),
+    Column("billing_ready", Boolean, nullable=False),
+    Column("uplink", String(20), nullable=False),
+    Column("downlink", String(20), nullable=False),
+)
+
+node_agent_blazecore_peer_hours = Table(
+    "node_agent_blazecore_peer_hours", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("bucket_start", DateTime(timezone=True), primary_key=True),
+    Column("peer_id", String(32), primary_key=True),
+    Column("subscription_uuid", Uuid(as_uuid=True), nullable=False),
+    Column("config_id", String(36), nullable=False),
+    Column("device_id", String(32), nullable=False),
+    Column("inbound_tag", String(128), nullable=False),
+    Column("uplink", BigInteger, nullable=False),
+    Column("downlink", BigInteger, nullable=False),
+)
+
+Index("ix_blaze_peer_bucket", node_agent_blazecore_peer_hours.c.bucket_start)
+Index("ix_blaze_peer_device", node_agent_blazecore_peer_hours.c.subscription_uuid,
+      node_agent_blazecore_peer_hours.c.device_id, node_agent_blazecore_peer_hours.c.bucket_start)
 Index("ix_blaze_usage_bucket", node_agent_blazecore_usage_hours.c.bucket_start)
 
 
@@ -1391,7 +1432,7 @@ core_editor_history = Table(
     "core_editor_history", Base.metadata,
     Column("document", String(48), primary_key=True),
     Column("revision", Integer, primary_key=True),
-    Column("xray_id", SqliteCompatibleBigInteger, ForeignKey("core_configs.id", ondelete="CASCADE")),
+    Column("xray_id", BigInteger, ForeignKey("core_configs.id", ondelete="CASCADE")),
     Column("blaze_id", String(36), ForeignKey("blazecore_saved_configs.id", ondelete="CASCADE")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("ciphertext", Text, nullable=False),
@@ -1409,7 +1450,7 @@ class WireGuardSubnet(Base, IdMixin):
 
     __tablename__ = "wireguard_subnets"
     network: Mapped[str] = mapped_column(String(64), unique=True)  # canonical CIDR, e.g. 10.0.0.0/24 or fd00::/64
-    next_offset: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, default=1)
+    next_offset: Mapped[int] = mapped_column(BigInteger, default=1)
     free_offsets: Mapped[list] = mapped_column(JSON(True), default_factory=list)
 
 

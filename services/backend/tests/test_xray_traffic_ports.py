@@ -41,7 +41,7 @@ class Store:
     async def lock_reporting_scope(self, subscriptions):
         self.events.append("scope")
         assert subscriptions[0] == SUBSCRIPTION
-        return True, self.managed
+        return self.managed
 
     async def known_subscriptions(self, subscriptions):
         self.events.append("known")
@@ -96,5 +96,5 @@ async def test_reconcile_write_failure_cannot_commit_billing_and_unmanaged_nodes
     assert failed.events[-1] == "request"
     unmanaged = Store(managed=False)
     report = await record_traffic(unmanaged, NOW, samples, lambda: NOW)
-    assert (report.billing, report.updated, report.ignored) == (False, 0, 1)
+    assert (report.managed, report.billed, report.updated, report.ignored) == (False, 0, 0, 1)
     assert unmanaged.events == ["scope"]

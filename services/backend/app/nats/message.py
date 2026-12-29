@@ -8,6 +8,7 @@ class MessageTopic(str, Enum):
     """Enum for message topics/routing targets."""
 
     NODE_PRESENCE = "node_presence"
+    SUBSCRIPTION_TRAFFIC = "subscription_traffic"
     CORE = "core"
     HOST = "host"
     SETTING = "setting"

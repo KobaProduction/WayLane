@@ -6,7 +6,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.blazecore_apply.domain import ApplyConflict
 from app.db import GetDB
-from app.db.base import begin_immediate_if_sqlite
 from app.observability.adapters.logging import get_logger
 from app.tls_material.adapters.refresh import certificate_refresh
 from app.xray_tls_refresh.adapters import due_nodes
@@ -22,7 +21,6 @@ async def retry_core_tls_refresh() -> None:
     for node in nodes:
         try:
             async with GetDB() as db:
-                await begin_immediate_if_sqlite(db)
                 await certificate_refresh(db).retry(node, now)
                 await db.commit()
         except SQLAlchemyError as exc:

@@ -1,5 +1,6 @@
-"""Synthetic operator HTTP verification on disposable SQLite and PostgreSQL."""
+"""Synthetic operator HTTP verification on disposable TimescaleDB."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
@@ -7,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base, get_db
 from app.db.models import Admin, AdminRole, Group, ProxyHost, Subscription, SubscriptionHWID, SubscriptionStatus
@@ -15,6 +16,7 @@ from app.models.admin import AdminDetails
 from app.models.settings import HWIDSettings
 from app.routers import host, subscriptions
 from app.routers.authentication import get_current
+from tests.database import isolated_engine
 
 pytestmark = pytest.mark.asyncio
 
@@ -74,6 +76,24 @@ def _app(sessions, actor):
     app.dependency_overrides[get_db] = session
     app.dependency_overrides[get_current] = lambda: actor
     return app
+
+
+async def _activity_order(engine, monkeypatch):
+    await _create_all(engine)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    actor, groups, hidden = await _seed(sessions)
+    actor = _actor(actor.id, actor.role.id, [*groups, hidden])
+    async with sessions() as db:
+        for uid, day in zip(VISIBLE[:2], (2, 1)):
+            row = await db.get(Subscription, uid)
+            row.online_at = datetime(2026, 1, day, tzinfo=UTC)
+        await db.commit()
+    monkeypatch.setattr(subscriptions, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
+    async with AsyncClient(transport=ASGITransport(app=_app(sessions, actor)), base_url="http://synthetic") as client:
+        for sort, order in (("-last_traffic_at", (0, 1, 2)), ("last_traffic_at", (1, 0, 2))):
+            response = await client.get("/api/subscriptions", params={"sort": sort})
+            assert response.status_code == 200, response.text
+            assert [item["uuid"] for item in response.json()["items"]] == [str(VISIBLE[i]) for i in order]
 
 
 async def _catalog(engine, monkeypatch):
@@ -251,9 +271,9 @@ async def _host_order(engine, monkeypatch):
             assert [row.id for row in rows] == [a.id]
 
 
-@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview, _detail_limits])
-async def test_catalog_workflows_sqlite(tmp_path, monkeypatch, scenario):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "catalog-test.db"))
+@pytest.mark.parametrize("scenario", [_catalog, _activity_order, _host_order, _owner_preview, _detail_limits])
+async def test_catalog_workflows_timescale(tmp_path, monkeypatch, scenario):
+    engine = isolated_engine()
     try:
         await scenario(engine, monkeypatch)
     finally:
@@ -261,6 +281,6 @@ async def test_catalog_workflows_sqlite(tmp_path, monkeypatch, scenario):
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview, _detail_limits])
+@pytest.mark.parametrize("scenario", [_catalog, _activity_order, _host_order, _owner_preview, _detail_limits])
 async def test_catalog_workflows_postgres(postgres_engine, monkeypatch, scenario):
     await scenario(postgres_engine, monkeypatch)

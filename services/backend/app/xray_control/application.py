@@ -22,7 +22,6 @@ class XrayControl:
         return {"configured": False} if status is None else {"configured": True, **status}
 
     async def change(self, command: Change):
-        await self.state.begin()
         if not (await self.state.node(command.node)).approved:
             raise StateConflict("Only approved Nodes accept Xray changes")
         previous = await self.state.current(command.node, row_lock=True)
@@ -39,7 +38,6 @@ class XrayControl:
             raise StateConflict("Xray generation changed; reload Node status before applying")
 
     async def deploy(self, command: Deploy):
-        await self.state.begin()
         node = await self.state.node(command.node)
         if not node.approved:
             raise StateConflict("Only approved Nodes accept Xray profiles")
@@ -70,7 +68,6 @@ class XrayAgent:
         return desired.effective(config)
 
     async def report(self, report: AgentReport):
-        await self.exchange.lock()
         applied, error = report.reconcile(await self.exchange.previous_report(report.node))
         if not await self.exchange.record_and_commit(report, applied, error):
             raise StateConflict("Stale Xray desired generation")

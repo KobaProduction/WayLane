@@ -24,14 +24,6 @@ import { removalBlockers, renameBlockers } from '../../lib/xray-outbound-referen
 import { replaceOutbound, removeOutbounds, updateOutbounds } from './outbound-profile-list'
 
 type DialogMode = 'add' | 'edit'
-type LatencyTestScope = { mode: 'single'; outboundTag: string } | { mode: 'all' }
-
-function useOutboundNavigation() {
-  const [uriDraft, setUriDraft] = useState('')
-  const [latencyTestScope, setLatencyTestScope] = useState<LatencyTestScope | null>(null)
-  return { uriDraft, setUriDraft, latencyTestScope, setLatencyTestScope }
-}
-
 function useOutboundPanelState() {
   const [selected, setSelected] = useState(0)
   const [detailOpen, setDetailOpen] = useState(false)
@@ -39,7 +31,7 @@ function useOutboundPanelState() {
   const [draftOutbound, setDraftOutbound] = useState<Outbound | null>(null)
   const [editOriginalOutbound, setEditOriginalOutbound] = useState<Outbound | null>(null)
   const [blockAddWhileDraftOpen, setBlockAddWhileDraftOpen] = useState(false)
-  const navigation = useOutboundNavigation()
+  const [uriDraft, setUriDraft] = useState('')
   /** Bumps when outbound settings shape changes without row identity changing (edit: protocol switch, URI import). */
   const [settingsFormSeed, setSettingsFormSeed] = useState(0)
   const form = useForm<Record<string, string>>({})
@@ -47,7 +39,7 @@ function useOutboundPanelState() {
   return {
     selected, setSelected, detailOpen, setDetailOpen, dialogMode, setDialogMode, draftOutbound, setDraftOutbound,
     editOriginalOutbound, setEditOriginalOutbound, blockAddWhileDraftOpen, setBlockAddWhileDraftOpen,
-    ...navigation, settingsFormSeed, setSettingsFormSeed, initialDraftRef, form,
+    uriDraft, setUriDraft, settingsFormSeed, setSettingsFormSeed, initialDraftRef, form,
   }
 }
 
@@ -72,7 +64,7 @@ function useOutboundCatalog() {
   const coreId = useCoreEditorStore(store => store.coreId)
   const updateXrayProfile = useCoreEditorStore(store => store.updateXrayProfile)
   const outbounds = profile?.outbounds ?? []
-  return { profile, coreId, updateXrayProfile, outbounds, hasOutbounds: outbounds.length > 0 }
+  return { profile, coreId, updateXrayProfile, outbounds }
 }
 
 function outboundVisibility(ob: Outbound | undefined, visibility: ReturnType<typeof getOutboundFieldVisibility> | null) {

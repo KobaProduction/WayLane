@@ -13,14 +13,6 @@ MYSQL_FORMATS = {
     Period.month: "%Y-%m-01 00:00:00",
 }
 
-SQLITE_FORMATS = {
-    Period.minute: "%Y-%m-%d %H:%M:00",
-    Period.hour: "%Y-%m-%d %H:00:00",
-    Period.day: "%Y-%m-%d 00:00:00",
-    Period.month: "%Y-%m-01 00:00:00",
-}
-
-
 def _build_trunc_expression(
     db: AsyncSession,
     period: Period,
@@ -48,11 +40,9 @@ def _build_trunc_expression(
     dialect = db.bind.dialect.name
     tz_offset, tz_minutes = _truncation_offsets(start)
     if dialect == "postgresql":
-        return _postgresql_trunc(column, period, tz_offset)
+        return _postgresql_trunc(column, period, tz_minutes)
     if dialect == "mysql":
         return _mysql_trunc(column, period, tz_offset)
-    if dialect == "sqlite":
-        return _sqlite_trunc(column, period, tz_minutes)
     raise ValueError(f"Unsupported dialect: {dialect}")
 
 
@@ -66,20 +56,16 @@ def _truncation_offsets(start: datetime | None) -> tuple[str | None, int | None]
     return f"{sign}{hours:02d}:{remainder // 60:02d}", seconds // 60
 
 
-def _postgresql_trunc(column, period: Period, offset: str | None):
+def _postgresql_trunc(column, period: Period, minutes: int | None):
     # Convert the UTC column to wall-clock time before grouping it in that timezone.
-    adjusted = func.timezone(offset, func.timezone("UTC", column)) if offset else column
+    # Add the offset to UTC wall time so negative intervals can span a day.
+    adjusted = func.timezone("UTC", column) + timedelta(minutes=minutes or 0)
     return func.date_trunc(period.value, adjusted)
 
 
 def _mysql_trunc(column, period: Period, offset: str | None):
     adjusted = func.convert_tz(column, "+00:00", offset) if offset else column
     return func.date_format(adjusted, MYSQL_FORMATS[period])
-
-
-def _sqlite_trunc(column, period: Period, minutes: int | None):
-    adjusted = func.datetime(column, f"{minutes:+d} minutes") if minutes is not None else column
-    return func.strftime(SQLITE_FORMATS[period], adjusted)
 
 
 def _get_next_period_boundary(dt: datetime, period: Period) -> datetime:
@@ -137,7 +123,7 @@ def get_complete_period_start_for_filter(start: datetime | None, period: Period)
     Convert start datetime to the first complete period boundary in UTC for DB filtering.
 
     If `start` is timezone-aware, this rounds up to the next complete boundary and converts
-    it to naive UTC. If `start` is naive, it is treated as UTC and returned unchanged.
+    it to UTC. Offset-free values are interpreted as UTC.
     """
     if start is None:
         return None
@@ -196,35 +182,10 @@ def _parse_period_start(value: str) -> datetime | None:
 
 
 def to_utc_for_filter(dt: datetime | None) -> datetime | None:
-    """
-    Convert a timezone-aware datetime to UTC for database filtering.
-
-    The database stores timestamps in UTC without timezone info. When filtering
-    with timezone-aware datetimes, we need to convert them to UTC first.
-
-    Args:
-        dt: Timezone-aware datetime to convert
-
-    Returns:
-        UTC datetime without timezone info (naive), or None if input is None
-
-    Example:
-        >>> tehran_tz = timezone(timedelta(hours=3, minutes=30))
-        >>> dt = datetime(2026, 2, 10, 0, 0, 0, tzinfo=tehran_tz)
-        >>> to_utc_for_filter(dt)
-        datetime(2026, 2, 9, 20, 30, 0)  # Naive UTC
-    """
+    """Bind aware instants to timestamptz, even when the host uses another timezone."""
     if dt is None:
         return None
-
-    # Convert to UTC
-    if dt.tzinfo is not None:
-        utc_dt = dt.astimezone(UTC)
-        # Return as naive datetime (remove tzinfo) for database comparison
-        return utc_dt.replace(tzinfo=None)
-
-    # Already naive, assume it's UTC
-    return dt
+    return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def json_extract(db: AsyncSession, column, path: str):
@@ -243,14 +204,12 @@ def json_extract(db: AsyncSession, column, path: str):
             return expr.cast(String)
         case "mysql":
             return func.json_unquote(func.json_extract(column, path)).cast(String)
-        case "sqlite":
-            return func.json_extract(column, path).cast(String)
 
 
 def build_json_proxy_settings_search_condition(db: AsyncSession, column, value: str):
     """
     Builds a condition to search JSON column for UUIDs or passwords.
-    Supports PostgresSQL, MySQL, SQLite.
+    Supports PostgreSQL and MySQL.
     """
     return or_(
         *[

@@ -8,7 +8,7 @@ import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base, get_db
 from app.db.models import Subscription, node_agent_registrations, node_agent_xray_usage_hours
@@ -16,6 +16,7 @@ from app.models.admin import AdminDetails, AdminRoleData
 from app.routers import business_analytics
 from app.routers.authentication import get_current
 from app.traffic_ranking.domain import Window, incomplete_period
+from tests.database import isolated_engine
 
 START = datetime(2026, 1, 1, 20, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -57,7 +58,7 @@ async def seed(db):
 
 @pytest_asyncio.fixture
 async def api(tmp_path):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "synthetic-hours.db"))
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -77,6 +78,53 @@ async def api(tmp_path):
             yield client, app
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_local_days_split_at_browser_midnight_without_changing_totals(api):
+    daily = await ranking(api, timezone="Europe/Moscow")
+    assert [b["total_bytes"] for b in daily["buckets"]] == ["23", "7"]
+    assert [datetime.fromisoformat(b["period_start"]) for b in daily["buckets"]] == [START - 23 * H, START + H]
+    assert daily["total_bytes"] == "30"
+    hourly = await ranking(api, timezone="Europe/Moscow", period="hour")
+    assert hourly == await ranking(api, period="hour")
+    response = await api[0].get(URL, params={**PERIOD, "timezone": "../bad"})
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start", "hours"), [("2026-03-07T05:00:00Z", 23), ("2026-10-31T04:00:00Z", 25)])
+async def test_local_day_duration_across_clock_changes(tmp_path, start, hours):
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import func, select
+
+    from app.db.report_calendar import local_day_bucket
+
+    zone = ZoneInfo("America/New_York")
+    begin = datetime.fromisoformat(start)
+    midnight = begin + 24 * H
+    finish = midnight + hours * H
+    end = finish + 24 * H
+    engine = isolated_engine()
+    table = node_agent_xray_usage_hours
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(insert(node_agent_registrations).values(
+            node_uuid=N1, display_name="A", status="approved", secret_hash="fixture",
+            agent_version="test", capabilities={}, created_at=START,
+        ))
+        await conn.execute(insert(table), [
+            {"node_uuid": N1, "subscription_uuid": A, "bucket_start": begin + i * H, "uplink": 1, "downlink": 2}
+            for i in range(48 + hours)
+        ])
+        day = local_day_bucket("postgresql", table.c.bucket_start, begin, end, zone)
+        rows = (await conn.execute(select(day, func.count()).group_by(day).order_by(day))).all()
+    await engine.dispose()
+    assert [count for _, count in rows] == [24, hours, 24]
+    assert [key.astimezone(UTC) for key, _ in rows] == [begin, midnight, finish]
+    assert not incomplete_period(midnight, "day", Window(midnight, finish), finish, zone)
+    assert incomplete_period(midnight, "day", Window(midnight, finish), finish - H, zone)
 
 
 async def ranking(api, **params):
@@ -172,6 +220,78 @@ async def test_bounds_and_owner_gate(api):
     assert (await http.get(URL, params=PERIOD)).status_code == 403
     del app.dependency_overrides[get_current]
     assert (await http.get(URL, params=PERIOD)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_tunnel_usage_is_scoped_and_excludes_device_identifiers(api):
+    from app.db.models import SubscriptionHWID, node_agent_blazecore_peer_hours as hours
+    from app.db.tunnel_identity import tunnel_device_id
+
+    http, app = api
+    async for db in app.dependency_overrides[get_db]():
+        device = SubscriptionHWID(subscription_uuid=A, hwid="private-serial", device_model="Laptop")
+        device.created_at = START
+        db.add(device)
+        await db.flush()
+        for i, (node, subject, hour) in enumerate([(N1, A, 0), (N1, A, 1), (N2, A, 0), (N1, B, 0), (N1, A, 4)]):
+            await db.execute(insert(hours).values(
+                node_uuid=node, subscription_uuid=subject, bucket_start=START + H * hour,
+                peer_id="a" * 32 if subject == A else "b" * 32, config_id=N1, inbound_tag="tunnel",
+                device_id=tunnel_device_id(subject, device.id, device.created_at).hex, uplink=i + 1, downlink=13,
+            ))
+        await db.commit()
+    params = {**PERIOD, "node_uuid": N1, "subscription_uuid": str(A)}
+    url = "/api/business-analytics/tunnel-usage"
+    response = await http.get(url, params=params)
+    assert response.status_code == 200 and "private-serial" not in response.text
+    row, = response.json()["rows"]
+    assert (row["device"], row["inbound"], row["upload"], row["download"]) == ("Laptop", "tunnel", "3", "26")
+    report = await ranking(api, node_uuid=N1, subscription_uuid=str(A), peer_id=row["peer_id"], period="hour")
+    assert report["rows"][0]["has_peers"] and report["total_bytes"] == "29"
+    assert [point["total_bytes"] for point in report["buckets"]] == ["14", "15"]
+    assert (await ranking(api, node_uuid=N1, subscription_uuid=str(A), peer_id="b" * 32))["sample_count"] == 0
+    assert (await http.get(URL, params={**PERIOD, "peer_id": row["peer_id"]})).status_code == 422
+    all_time = await http.get(url, params={"node_uuid": N1, "subscription_uuid": str(A), "all_time": True})
+    assert all_time.json()["rows"][0]["upload"] == "8"
+    app.dependency_overrides[get_current] = lambda: AdminDetails(username="not-owner")
+    assert (await http.get(url, params=params)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_device_traffic_counts_only_registered_peers_across_nodes(api):
+    from app.db.models import SubscriptionHWID, node_agent_blazecore_peer_hours as hours
+    from app.db.tunnel_identity import tunnel_device_id
+    from app.routers import subscriptions
+
+    http, app = api
+    app.include_router(subscriptions.router)
+    async for db in app.dependency_overrides[get_db]():
+        laptop = SubscriptionHWID(subscription_uuid=A, hwid="laptop", device_model="Laptop")
+        laptop.created_at = START + timedelta(minutes=5)
+        db.add_all([laptop, SubscriptionHWID(subscription_uuid=A, hwid="phone")])
+        await db.flush()
+        for node, subject, hour, peer in [(N1, A, 0, "a"), (N2, A, 0, "a"), (N1, A, 1, "b"),
+                                          (N1, A, 0, "c"), (N1, B, 0, "d")]:
+            await db.execute(insert(hours).values(
+                node_uuid=node, subscription_uuid=subject, bucket_start=START + H * hour,
+                peer_id=peer * 32, config_id=N1, inbound_tag=peer,
+                device_id=tunnel_device_id(A, laptop.id, START if peer == "c" else laptop.created_at).hex, uplink=BIG, downlink=13,
+            ))
+        await db.commit()
+    url = f"/api/subscriptions/{A}/devices"
+    response = await http.get(url)
+    assert response.status_code == 200, response.text
+    rows = {item["hwid"]: item for item in response.json()["devices"]}
+    assert rows["laptop"]["tunnel_traffic"] == {"upload": str(3 * BIG), "download": "39", "peers": 2}
+    assert rows["phone"]["tunnel_traffic"] is None
+    assert "id" not in rows["laptop"]
+    peers = await http.get("/api/business-analytics/tunnel-usage", params={
+        "node_uuid": N1, "subscription_uuid": str(A), "all_time": True,
+    })
+    labels = {item["inbound"]: item["device"] for item in peers.json()["rows"]}
+    assert labels == {"a": "Laptop", "b": "Laptop", "c": None}
+    app.dependency_overrides[get_current] = lambda: AdminDetails(username="unprivileged")
+    assert (await http.get(url)).status_code in (403, 404)
 
 
 def test_partial_current_period_excluded_from_comparison():

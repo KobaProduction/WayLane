@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import func, insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.admin_access.adapters.session_tokens import create_admin_token
 from app.blazecore_control.domain.release import BLAZE_STABLE_IMAGE, blaze_pilot_config
@@ -55,6 +55,7 @@ from app.models.admin import hash_password
 from app.routers import admin, management_approvals
 from app.routers.management_mcp import install_management_mcp
 from tests.core_editor_fixtures import append_modern_entries, modern_draft, read_modern_entries
+from tests.database import isolated_engine
 from tests.test_blazecore_native_editor import CAPABILITIES
 from tests.test_saved_blazecore_protected_json import listener
 
@@ -545,7 +546,7 @@ async def verify_durable_receipts(sessions, proposal_ids: set[str], revision: in
 @pytest.mark.asyncio
 async def test_scoped_mcp_official_sdk_on_local_managed_fixtures(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'mcp.sqlite').as_posix()}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(inspection_tools, "GetDB", sessions)
     monkeypatch.setattr(change_tools, "GetDB", sessions)
@@ -637,7 +638,7 @@ async def test_scoped_mcp_persisted_receipt_in_production_browser(tmp_path, monk
     build = frontend / "build"
     assert (build / "index.html").is_file(), "Build the same checked-out frontend with VITE_BASE_API=/ first"
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'mcp-browser.sqlite').as_posix()}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(inspection_tools, "GetDB", sessions)
     monkeypatch.setattr(change_tools, "GetDB", sessions)

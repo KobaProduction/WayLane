@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/shared/ui/button'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { Input } from '@/shared/ui/input'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { $fetch } from '@/shared/api/http'
@@ -121,7 +122,7 @@ function AcmeOrderCard({ order, accountName, manage, busy, renew, toggleRenew, s
       </div>
       <div className="break-words text-muted-foreground">{order.domains.join(', ')}</div>
       <div className="text-muted-foreground">DNS-аккаунт: {accountName}</div>
-      {order.preset_id && <div className="text-muted-foreground">TLS-пресет: <code>{order.preset_id}</code></div>}
+      {order.preset_id && <div className="text-muted-foreground">TLS-пресет: <CompactIdentifier value={order.preset_id} /></div>}
       {order.next_renewal_at && <div className="text-muted-foreground">
         Следующее продление: {new Date(order.next_renewal_at).toLocaleString()}
       </div>}

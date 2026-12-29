@@ -12,7 +12,7 @@ export type ArchiveComparison = ArchiveSource & {
 type SourceBuckets = ArchiveSource & { readings: Map<ArchiveMetric, Map<number, number>>; observedAt: Set<number> }
 const metrics: ArchiveMetric[] = ['total', 'upload', 'download']
 
-/** SQLite/MySQL omit UTC offsets; PostgreSQL may include them. Never use browser-local time. */
+/** Treat archived values without an offset as UTC. */
 export function archiveBucketTime(value: string) {
   const utc = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00Z' : value.replace(' ', 'T')
   return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(utc) ? utc : utc + 'Z')

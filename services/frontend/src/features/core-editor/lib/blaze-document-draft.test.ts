@@ -6,6 +6,15 @@ import {
   stageBlazePresetBinding, stageBlazeRoute, stageBlazeJson,
 } from './blaze-document-draft'
 
+test('a new blocked listener keeps an explicit direct link until the operator restores block', () => {
+  const draft = stageBlazeInbound(EMPTY_BLAZE_DOCUMENT_CHANGES,
+    { operation: 'xhttp_create', name: 'new', bind_host: '127.0.0.1', port: 8080, path: '/test' })
+  const direct = { name: 'new', mode: 'direct' as const, group_name: null }
+  const routed = stageBlazeRoute(draft, direct)
+  assert.deepEqual(blazeEditorDocumentPayload(1, null, routed).routing_links, [direct])
+  assert.deepEqual(stageBlazeRoute(routed, { ...direct, mode: 'block' }), draft)
+})
+
 test('native routing and policy changes share one document draft and collapse when reverted', () => {
   const routed = stageBlazeRoute(EMPTY_BLAZE_DOCUMENT_CHANGES,
     { name: 'vpn', mode: 'group', group_name: 'egress' }, 'direct')

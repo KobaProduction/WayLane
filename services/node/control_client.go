@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"math"
 	"net/http"
@@ -70,6 +71,23 @@ func newControlMessage(uuid, kind, core string, generation uint64, payload map[s
 	}
 	return msg, nil
 }
+
+// A full peer replacement can coincide with a large proxy report. Never
+// truncate a counter walk or discard pending withdrawals on frame overflow.
+func blazeAccessMessage(uuid string, generation uint64, payload map[string]any) (*controlEnvelope, error) {
+	msg, err := newControlMessage(uuid, blazeAccessKind, blazeCoreID, generation, payload)
+	if err != nil || payload["peer_usage"] == nil {
+		return msg, err
+	}
+	// Reserve space for the envelope (fixed kind, UUIDs, generation and field tags).
+	if proto.Size(msg.Payload) > maxControlFrameBytes-256 {
+		delete(payload, "peer_usage")
+		payload["peer_usage_gap"] = true
+		return newControlMessage(uuid, blazeAccessKind, blazeCoreID, generation, payload)
+	}
+	return msg, nil
+}
+
 func wsControlConnect(ctx context.Context, origin string, ident identity) (binaryStream, error) {
 	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second, Subprotocols: []string{"waylane.pb.v1"}}
 	return wsControlConnectWithDialer(ctx, origin, ident, &dialer)
@@ -152,7 +170,7 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 	return desired, nil
 }
 func controlTelemetryPayload(state string) (map[string]any, error) {
-	capabilities := []string{xrayPrivateTLSCapability, coreRuntimeCapability, coreProgressCapability, corePowerCapability, corePrepareCapability, corePrepareConfigCapability, connectionCapability, "core.logs.v1", "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
+	capabilities := []string{cpuCapability, xrayPrivateTLSCapability, coreRuntimeCapability, coreProgressCapability, corePowerCapability, corePrepareCapability, corePrepareConfigCapability, connectionCapability, latencyCapability, "core.logs.v1", "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
 	if xraySubscriptionSyncSupported() {
 		capabilities = append(capabilities, xraySubscriptionSyncCapability)
 	}
@@ -165,7 +183,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazePeerCapability, blazeUsageCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazePeerCapability, blazeUsageCapability, blazePeerUsageCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -238,7 +256,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var controlHelloAccepted atomic.Bool
 	var runtimeNegotiated atomic.Bool
 	var progressEnabled bool
-	var powerEnabled bool
+	var powerEnabled, latencyEnabled bool
 	var connectionsOnce sync.Once
 	sendReleaseReport := func() error {
 		if !controlHelloAccepted.Load() {
@@ -290,12 +308,18 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	prepareCtx, cancelPrepare := context.WithCancel(ctx)
 	defer cancelPrepare()
 	preparing := make(chan struct{}, 1)
+	probing := make(chan struct{}, 1)
 	xrayJobs := newXrayReleaseStream(ctx, ident.UUID, drivers, send)
 	defer xrayJobs.close()
+	var cpuEnabled atomic.Bool
+	var cpu cpuSampler
 	sendTelemetry := func() error {
 		payload, err := controlTelemetryPayload(state)
 		if err != nil {
 			return err
+		}
+		if cpuEnabled.Load() {
+			cpu.observe(payload)
 		}
 		if !runtimeNegotiated.Load() {
 			if metrics, ok := payload["machine_metrics"].(map[string]any); ok {
@@ -323,7 +347,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var blazeDocumentNegotiated atomic.Bool
 	var blazeOfficialNegotiated bool
 	var blazeTaggedNegotiated atomic.Bool
-	var blazeUsageNegotiated atomic.Bool
+	var blazeUsageNegotiated, peerUsageNegotiated atomic.Bool
 	var peersNegotiated atomic.Bool
 	var peerParts peerAssembly
 	sendBlazeAccess := func() error {
@@ -340,6 +364,11 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		if err != nil || payload == nil {
 			return nil
 		}
+		if !peerUsageNegotiated.Load() || !peersNegotiated.Load() {
+			delete(payload, "peer_traffic_ready")
+			delete(payload, "peer_usage")
+			delete(payload, "peer_usage_gap")
+		}
 		if !peersNegotiated.Load() {
 			delete(payload, "peer_document_revision")
 			delete(payload, "peer_sync_id")
@@ -353,11 +382,15 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		if !blazeProfileNegotiated.Load() {
 			delete(payload, "applied_sync_id")
 		}
-		message, err := newControlMessage(ident.UUID, blazeAccessKind, blazeCoreID, generation, payload)
+		message, err := blazeAccessMessage(ident.UUID, generation, payload)
 		if err != nil {
 			return err
 		}
-		return send(message)
+		if err := send(message); err != nil {
+			return err
+		}
+		driver.peerUsageSent(payload)
+		return nil
 	}
 	stop := make(chan struct{})
 	defer close(stop)
@@ -425,13 +458,22 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			connections := false
 			blazeOfficialNegotiated = false
 			runtimeNegotiated.Store(false)
+			cpuEnabled.Store(false)
 			progressEnabled = false
 			powerEnabled = false
+			latencyEnabled = false
 			blazeTaggedNegotiated.Store(false)
 			blazeUsageNegotiated.Store(false)
+			peerUsageNegotiated.Store(false)
 			peersNegotiated.Store(false)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == cpuCapability {
+						cpuEnabled.Store(true)
+					}
+					if capability.GetStringValue() == latencyCapability {
+						latencyEnabled = true
+					}
 					if capability.GetStringValue() == connectionCapability {
 						connections = true
 					}
@@ -446,6 +488,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					}
 					if capability.GetStringValue() == blazePeerCapability {
 						peersNegotiated.Store(true)
+					}
+					if capability.GetStringValue() == blazePeerUsageCapability {
+						peerUsageNegotiated.Store(true)
 					}
 					if capability.GetStringValue() == blazeUsageCapability {
 						blazeUsageNegotiated.Store(true)
@@ -609,7 +654,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					cancel()
 					continue
 				}
-				if err == nil {
+				if err == nil && (len(wire.Peers) == 0 || peerUsageNegotiated.Load()) {
 					_ = driver.reconcilePeers(work, reply.Generation, wire)
 				}
 			} else {
@@ -625,6 +670,13 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			}
 			if action := commandResultOperation(reply.Operation); !powerEnabled && (action == "enable" || action == "disable") {
 				return errors.New("core power not negotiated")
+			}
+			if reply.Operation == "latency" {
+				if !latencyEnabled {
+					return errors.New("outbound latency not negotiated")
+				}
+				startLatency(prepareCtx, probing, drivers, reply, send)
+				continue
 			}
 			if reply.Operation == "prepare" {
 				startPreparation(prepareCtx, preparing, drivers, reply, progressEnabled, send)
@@ -712,7 +764,11 @@ func runBinaryControl(ctx context.Context, origin string, ident identity, state,
 	// before data/control reports. No remote command or new install is needed.
 	recovery := &xrayCoreDriver{stateDir: state, socket: socket}
 	if newXrayReleaseStreamSupported(recovery) {
-		recovery.recoverInterruptedXrayRelease(ctx, xrayReleaseRuntime{dir: state, socket: socket})
+		runtime := xrayReleaseRuntime{dir: state, socket: socket}
+		recovery.recoverInterruptedXrayRelease(ctx, runtime)
+		if driver, ok := drivers["xray/default"].(*xrayCoreDriver); ok {
+			go driver.watchLatencyProbes(ctx, runtime)
+		}
 	}
 	for {
 		if ctx.Err() != nil {

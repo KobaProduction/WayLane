@@ -15,7 +15,7 @@ from app.db.crud import subscription as subscription_crud
 from app.db.models import Admin, Node, NodeSubscriptionUsage, Subscription, SubscriptionStatus
 from app.models.proxy import ProxyTable
 from app.models.stats import Period, SubscriptionCountMetric
-from tests.api import IS_SQLITE, TestSession, engine
+from tests.api import TestSession, engine
 
 # A window of its own, far from the rows other tests write
 BASE = datetime(2031, 3, 1, tzinfo=UTC)
@@ -229,6 +229,5 @@ async def test_usage_chart_and_count_query_shapes_per_dialect(usage_history):
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", _capture)
 
-    # Orphan history rows only exist on SQLite, which does not enforce ON DELETE CASCADE
-    assert ("join subscriptions" in usage_sql) == IS_SQLITE
+    assert "join subscriptions" not in usage_sql
     assert ("select distinct" in bucket_sql) == (dialect == "postgresql")

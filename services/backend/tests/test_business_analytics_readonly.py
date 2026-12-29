@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.business_analytics.domain import InvalidReport, report_node_ids, report_subscription_ids, report_window
 from app.db import Base, get_db
@@ -14,11 +14,12 @@ from app.db.models import Node, NodeSubscriptionUsage, NodeUsage, Subscription, 
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers import business_analytics as analytics
 from app.routers.authentication import get_current
+from tests.database import isolated_engine
 
 
 @pytest.mark.asyncio
 async def test_bidirectional_matrix_and_node_directional_history(tmp_path):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "usage.db"))
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start, end = now - timedelta(days=1), datetime.now(UTC) + timedelta(seconds=30)
@@ -230,7 +231,7 @@ def test_range_and_ids_validation():
 
 @pytest.mark.asyncio
 async def test_registered_reports_keep_owner_auth_and_window_error_priority(tmp_path):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "report-http.db"))
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine)
     app = FastAPI()
     app.include_router(analytics.router)

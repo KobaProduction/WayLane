@@ -77,7 +77,9 @@ func executeCoreCommand(ctx context.Context, drivers map[string]coreDriver, msg 
 	if corePowerAction(msg.Operation) {
 		coreProgress(ctx, "checking")
 	}
-	if msg.Operation == "prepare" {
+	if msg.Operation == "latency" {
+		err = measureOutbounds(work, drivers[msg.CoreID], msg.Generation, request.Request, payload)
+	} else if msg.Operation == "prepare" {
 		work = context.WithValue(work, preflightOperationKey{}, request.OperationID)
 		err = prepareCore(work, drivers[msg.CoreID], request.Request, payload)
 	} else {

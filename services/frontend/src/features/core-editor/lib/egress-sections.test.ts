@@ -32,16 +32,18 @@ test('Ordered chain labels distinguish AmneziaWG and WireGuard and only standalo
 })
 
 test('Named groups do not duplicate outbound rows, and routing retains every destination once', () => {
-  assert.deepEqual(egressRows(graph, 'outbounds').map(g => g.name), ['proxy'])
+  assert.deepEqual(egressRows(graph, 'outbounds').map(g => g.name), ['proxy', 'direct'])
   assert.deepEqual(egressRows(graph, 'balancers').map(g => g.name), ['multi'])
   assert.deepEqual(egressRows(graph, 'chains').map(g => g.name), ['inline'])
   assert.deepEqual(routingTargets(graph).groups.map(g => g.name), ['proxy', 'pool', 'multi', 'inline', 'via'])
   assert.equal(graph.groups.length, 4)
 })
 
-test('Empty outbounds stay empty and distinct profiled Direct entries remain individually addressable', () => {
+test('The built-in exit appears once and distinct profiled Direct entries remain individually addressable', () => {
   const groups = Array.from({ length: 500 }, (_, i) => group('direct-' + i, { strategy: 'anti-dpi Direct' }))
-  assert.deepEqual(egressRows({ ...graph, groups: [] }, 'outbounds'), [])
+  for (const existing of [[], [group('direct')]]) {
+    assert.deepEqual(egressRows({ ...graph, groups: existing }, 'outbounds').map(row => row.name), ['direct'])
+  }
   assert.deepEqual(egressRows({ ...graph, groups }, 'outbounds').filter(isProfiledDirect), groups)
 })
 

@@ -57,7 +57,7 @@ def observed_lease(previous: Mapping[str, Any], receipt: Observation, now: datet
 
 
 def decide_sample(previous: Mapping[str, Any], receipt: Observation, now: datetime, uplink: str, downlink: str,
-                  *, billing_enabled: bool, active_profile_revision: int | None,
+                  *, active_profile_revision: int | None,
                   admitted_credential_digest: str | None) -> SampleDecision | None:
     up = int(uplink) - int(previous["uplink"])
     if up < 0:
@@ -68,7 +68,7 @@ def decide_sample(previous: Mapping[str, Any], receipt: Observation, now: dateti
     evidence = observed_lease(previous, receipt, now)
     lease = evidence.get("lease_expires_at", previous["lease_expires_at"])
     confirmed = evidence.get("confirmed_profile_revision", previous["confirmed_profile_revision"])
-    eligible = (billing_enabled and admitted_credential_digest is not None and bool(lease)
+    eligible = (admitted_credential_digest is not None and bool(lease)
                 and int(lease) > int(now.timestamp()) and confirmed == active_profile_revision
                 and evidence.get("confirmed_credential_digest", previous["confirmed_credential_digest"])
                 == admitted_credential_digest)

@@ -5,12 +5,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import UUID4, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from sqlalchemy import and_, insert, or_, select, update
+from sqlalchemy import and_, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import subscription_reconcile
-from app.db.base import begin_immediate_if_sqlite
-from app.db.crud.settings import read_traffic_accounting
 from app.db.models import (
     Admin,
     AdminRole,
@@ -27,6 +25,7 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.db.subscription_admission import admitted_entitlement
+from app.nats.subscription_traffic import traffic_committed
 from app.observability.operations import emit
 from app.xray_traffic.application import record_traffic
 from app.xray_traffic.domain import MAX_SAMPLE_BYTES, MAX_TOTAL_BYTES, Bytes, Cursor, Sample
@@ -80,9 +79,10 @@ class SqlTrafficStore:
     def __init__(self, db: AsyncSession, node_uuid: str) -> None:
         self.db = db
         self.node_uuid = node_uuid
+        self.traffic_owners: set[int | None] = set()
 
-    async def lock_reporting_scope(self, subscriptions: tuple[UUID, ...]) -> tuple[bool, bool]:
-        billing = await self._lock_billing_and_subscriptions(subscriptions)
+    async def lock_reporting_scope(self, subscriptions: tuple[UUID, ...]) -> bool:
+        await self._lock_subscriptions(subscriptions)
         node = (await self.db.execute(
             select(node_agent_registrations.c.status)
             .where(node_agent_registrations.c.node_uuid == self.node_uuid)
@@ -95,21 +95,15 @@ class SqlTrafficStore:
             .where(node_agent_xray_managed_inbounds.c.node_uuid == self.node_uuid)
             .limit(1)
         )
-        return billing, bool(managed)
+        return bool(managed)
 
-    async def _lock_billing_and_subscriptions(self, subscriptions: tuple[UUID, ...]) -> bool:
-        # Keep lock order identical to the commercial API: settings, subscriptions, then Node.
-        if self.db.bind is not None and self.db.bind.dialect.name == "sqlite":
-            await begin_immediate_if_sqlite(self.db)
-        billing = (await read_traffic_accounting(self.db, lock=True)).enabled
-        if self.db.bind is not None and self.db.bind.dialect.name != "sqlite":
-            await self.db.execute(
-                select(Subscription.uuid)
-                .where(Subscription.uuid.in_(subscriptions))
-                .order_by(Subscription.uuid)
-                .with_for_update()
-            )
-        return billing
+    async def _lock_subscriptions(self, subscriptions: tuple[UUID, ...]) -> None:
+        await self.db.execute(
+            select(Subscription.uuid)
+            .where(Subscription.uuid.in_(subscriptions))
+            .order_by(Subscription.uuid)
+            .with_for_update()
+        )
 
     async def known_subscriptions(self, subscriptions: tuple[UUID, ...]) -> set[UUID]:
         return set((await self.db.execute(
@@ -168,12 +162,13 @@ class SqlTrafficStore:
         result = await self.db.execute(
             update(Subscription)
             .where(Subscription.uuid == subscription, Subscription.used_traffic <= MAX_TOTAL_BYTES - charge)
-            .values(used_traffic=Subscription.used_traffic + charge, online_at=now)
+            .values(used_traffic=Subscription.used_traffic + charge, online_at=func.greatest(Subscription.online_at, now))
         )
         if result.rowcount != 1:
             raise ValueError("Xray commercial counter overflow or missing subscription")
         if admin_id is not None:
             await self._charge_admin(admin_id, charge)
+        self.traffic_owners.add(admin_id)
         return old_used, limit
 
     async def _charge_admin(self, admin_id: int, charge: int) -> None:
@@ -226,15 +221,16 @@ class SqlTrafficStore:
 
     async def commit(self) -> None:
         await self.db.commit()
+        await traffic_committed(self.traffic_owners)
 
 
 async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTrafficSnapshot) -> dict:
     samples = tuple(Sample(item.subscription_uuid, Bytes(item.uplink, item.downlink)) for item in snapshot.samples)
     report = await record_traffic(SqlTrafficStore(db, node_uuid), snapshot.epoch, samples, lambda: datetime.now(UTC))
     emit("node.xray.usage", node_uuid=node_uuid, updated=report.updated, ignored=report.ignored,
-         billing=report.billing, billed_bytes=report.billed,
+         billed_bytes=report.billed,
          observed_uplink_bytes=report.observed.uplink, observed_downlink_bytes=report.observed.downlink)
-    result = {"updated": report.updated, "ignored": report.ignored, "billing": report.billing}
+    result = {"updated": report.updated, "ignored": report.ignored}
     if report.managed:
         result["billed_bytes"] = report.billed
     return result

@@ -43,7 +43,7 @@ try {
       })),
     },
     '/api/node-registry/analytics/summary': {
-      billing_authoritative: false, traffic_kind: 'cumulative_xray_stats_not_bandwidth_speed',
+      billing_authoritative: false, traffic_kind: 'cumulative_core_traffic',
       nodes: [], registered_nodes: 0, fresh_wss_nodes: 0,
     },
     '/api/node-registry/analytics/usage/hours': { billing_authoritative: false, granularity: 'hour', rows: [] },

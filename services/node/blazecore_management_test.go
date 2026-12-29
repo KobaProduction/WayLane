@@ -382,18 +382,19 @@ func TestBlazeStableNativeManagement(t *testing.T) {
 	t.Log("real Stable management: two VLESS subjects, CAS/replay, rollback/reload, rotation/revocation, cumulative counters and fail-closed restart passed")
 }
 
-func TestBlazeManagementCounterPrecisionAndInvalidSnapshots(t *testing.T) {
+func counterFixture(t *testing.T) (blazeManagement, chan string) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "bc-counters-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	path := filepath.Join(dir, "admin.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	if err = os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +402,7 @@ func TestBlazeManagementCounterPrecisionAndInvalidSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	responses := make(chan string, 1)
+	responses := make(chan string, 2)
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+secret {
 			w.WriteHeader(401)
@@ -410,9 +411,98 @@ func TestBlazeManagementCounterPrecisionAndInvalidSnapshots(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, <-responses)
 	}), ReadHeaderTimeout: time.Second}
-	defer server.Close()
+	t.Cleanup(func() { server.Close() })
 	go server.Serve(listener)
-	m := blazeManagement{socket: path, secret: secret}
+	return blazeManagement{socket: path, secret: secret}, responses
+}
+
+func TestPeerAccountingRequiredForAdmissionAndRenewal(t *testing.T) {
+	m, responses := counterFixture(t)
+	ctx := context.Background()
+	if err := m.checkPeerAccounting(ctx, nil); err != nil {
+		t.Fatal("withdrawal blocked", err)
+	}
+	if err := m.checkPeerAccounting(ctx, []blazePeer{{}}); err != errBlazeRejected {
+		t.Fatal("unlabelled peer accepted", err)
+	}
+	peers := []blazePeer{{peerLabels: peerLabels{testSubjectB, strings.Repeat("a", 32), strings.Repeat("b", 32)}}}
+	responses <- `{"traffic_stats":1}`
+	if err := m.checkPeerAccounting(ctx, peers); err != nil {
+		t.Fatal(err)
+	}
+	responses <- `{"wireguard_peers":1}`
+	if err := m.checkPeerAccounting(ctx, peers); err != errBlazeUnsupported {
+		t.Fatal("renewal without accounting", err)
+	}
+}
+
+func TestPeerTrafficFrameOverflowRetainsFinalReadings(t *testing.T) {
+	payload := map[string]any{"peer_sync_id": testSubjectB, "peer_usage": []any{strings.Repeat("x", maxControlFrameBytes)}}
+	msg, err := blazeAccessMessage(testSubjectA, 1, payload)
+	if err != nil || !msg.Payload.Fields["peer_usage_gap"].GetBoolValue() || msg.Payload.Fields["peer_usage"] != nil {
+		t.Fatal("expected an explicit gap", err)
+	}
+	if _, err := msg.MarshalBinary(); err != nil {
+		t.Fatal(err)
+	}
+	driver := &blazeCoreDriver{peers: &livePeerSet{syncID: testSubjectB, retired: []blazePeer{{}}}}
+	driver.peerUsageSent(payload)
+	if len(driver.peers.retired) != 1 {
+		t.Fatal("undelivered usage cleared")
+	}
+}
+
+func TestBlazePeerTrafficPages(t *testing.T) {
+	m, responses := counterFixture(t)
+	ctx := context.Background()
+	responses <- `{"wireguard_peers":1}`
+	if ok, err := m.supportsPeerTraffic(ctx); err != nil || ok {
+		t.Fatal("old core must omit usage", err)
+	}
+	gen := uint64(2)
+	rt := blazeRuntimeSnapshot{Generation: &gen, Epoch: testSubjectA}
+	labels := peerLabels{testSubjectB, strings.Repeat("a", 32), strings.Repeat("b", 32)}
+	peers := []blazePeer{{peerLabels: labels, Inbound: "red"}}
+	row := trafficDetail{peerLabels: labels, ID: 8, Inbound: "red", Protocol: "wireguard", Basis: "inner_ip", Upload: "9007199254740993", Download: "40"}
+	page := trafficPage{Epoch: rt.Epoch, Generation: gen, Complete: true, Group: "detail", Rows: []trafficDetail{row}}
+	send := func(p trafficPage) {
+		b, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		responses <- string(b)
+	}
+	first := page
+	first.Next = &gen
+	first.Rows = []trafficDetail{{ID: 2, Protocol: "vless", peerLabels: labels}}
+	send(first)
+	send(page)
+	rows, err := m.peerUsage(ctx, rt, peers)
+	if err != nil || len(rows) != 1 || rows[0].([]any)[2] != row.Upload {
+		t.Fatal("paged counter", rows, err)
+	}
+	for _, change := range []func(*trafficPage){
+		func(p *trafficPage) { p.Complete = false },
+		func(p *trafficPage) { p.Generation++ },
+		func(p *trafficPage) { p.Epoch = testSubjectB },
+		func(p *trafficPage) { p.Rows[0].Device = labels.Peer },
+		func(p *trafficPage) { p.Rows[0].Upload = "18446744073709551615" },
+		func(p *trafficPage) { p.Rows[0].Download = "-1" },
+		func(p *trafficPage) { p.Rows[0].ID = 2 },
+	} {
+		bad := page
+		bad.Rows = []trafficDetail{row}
+		change(&bad)
+		send(first)
+		send(bad)
+		if rows, err := m.peerUsage(ctx, rt, peers); err == nil || rows != nil {
+			t.Fatal("accepted invalid page")
+		}
+	}
+}
+
+func TestBlazeManagementCounterPrecisionAndInvalidSnapshots(t *testing.T) {
+	m, responses := counterFixture(t)
 	sample := func(up, down string) string {
 		return "{\"epoch\":\"" + testSubjectA + "\",\"revision\":18446744073709551614,\"subjects\":[{\"subject\":\"" + testSubjectB + "\",\"expires_at\":null,\"active_sessions\":0,\"upload\":\"" + up + "\",\"download\":\"" + down + "\"}]}"
 	}

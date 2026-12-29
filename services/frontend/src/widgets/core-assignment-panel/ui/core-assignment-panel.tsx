@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { xrayAssignmentLink, type XrayAssignment, type XrayInventory } from '../model/assignment-catalog'
 import { Button } from '@/shared/ui/button'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { AssignmentPlanDialog, assignmentError, assignmentRequest } from '@/features/apply-core-profile'
 import { requiresStatusRead, useCoreAssignments, type CoreAssignmentPanelProps } from '../model/use-core-assignments'
 import type { AssignmentPlan, BlazeAssignment } from '@/features/apply-core-profile'
@@ -25,7 +26,7 @@ function FollowUpStatus({ model, item, canApply, tr }: { model: AssignmentModel;
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
       <p role="status"><bdi>{target.display_name}</bdi> · {tr(followUpLabel(item))}</p>
       {item.appliedRuntime && <span className="text-xs text-muted-foreground">
-        {tr('confirmedRuntime')} <bdi dir="ltr">{item.appliedRuntime.epoch.slice(0, 8)} / {item.appliedRuntime.generation}</bdi>
+        {tr('confirmedRuntime')} <bdi dir="ltr"><CompactIdentifier value={item.appliedRuntime.epoch} /> / {item.appliedRuntime.generation}</bdi>
       </span>}
       {canApply && requiresStatusRead(item) && <Button type="button" size="sm" variant="outline"
         disabled={!!rechecking || applying} onClick={() => void checkStatus(item)}>

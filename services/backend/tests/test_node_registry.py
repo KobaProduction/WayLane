@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.requests import Request
 
 from app.db.base import Base
@@ -32,6 +32,7 @@ from app.routers.node_registry import (
     revoke_invitation,
     set_desired_xray,
 )
+from tests.database import isolated_engine
 
 
 def client_request() -> Request:
@@ -44,7 +45,7 @@ def client_request() -> Request:
 
 def test_discovery_invitation_enroll_heartbeat_approve_revoke(tmp_path):
     async def run():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "registry.db"))
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         session = async_sessionmaker(engine, expire_on_commit=False)
@@ -153,7 +154,7 @@ def test_agent_ip_and_input_validation():
 
 def test_manual_discovery_and_ip_preserved_on_temporary_lookup_failure(tmp_path):
     async def run():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "manual.db"))
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -196,7 +197,7 @@ def test_manual_discovery_and_ip_preserved_on_temporary_lookup_failure(tmp_path)
 
 def test_direct_agent_token_registration_and_revocation(tmp_path):
     async def run():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "direct.db"))
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -257,7 +258,7 @@ def test_direct_agent_token_registration_and_revocation(tmp_path):
 def test_xray_desired_generation_and_authentication(tmp_path):
     """Admin sets desired Xray; only approved Agent may retrieve and report."""
     async def run():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "xray.db"))
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)

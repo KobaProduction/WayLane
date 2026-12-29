@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.composable_presets import adapters as presets
 from app.composable_presets.domain import CompositionError
@@ -23,6 +23,7 @@ from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def key(n: int) -> str:
@@ -96,7 +97,7 @@ def test_wg_library_block_binds_only_to_its_saved_peer_without_leaking_keys(tmp_
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wg-peer-preset.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -174,7 +175,7 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'native-slots.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

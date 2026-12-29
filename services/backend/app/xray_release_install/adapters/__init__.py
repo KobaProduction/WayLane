@@ -1,4 +1,4 @@
-"""Fenced PostgreSQL/SQLite journal and exact adoption of one selected Xray image."""
+"""Fenced TimescaleDB journal and exact adoption of one selected Xray image."""
 
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -8,7 +8,6 @@ from json import dumps
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import switching
 from app.db.models import (
     node_agent_operations as node_ops,
@@ -99,7 +98,6 @@ class SqlInstall:
         return await self._baseline(node, lock=False, reservation=None)
 
     async def lock_baseline(self, node: str, *, reservation: str | None = None) -> Baseline:
-        await begin_immediate_if_sqlite(self.db)
         return await self._baseline(node, lock=True, reservation=reservation)
 
     async def _baseline(self, node: str, *, lock: bool, reservation: str | None) -> Baseline:

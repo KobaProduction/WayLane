@@ -1,9 +1,10 @@
-import { SUBSCRIPTION_QUERY_KEY, listSubscriptions } from '@/entities/subscription'
+import { listSubscriptions } from '@/entities/subscription'
 import { useAdmin } from '@/entities/administrator'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { catalogApiQuery, catalogPageSize, readCatalogLocation, selectCatalogOwner, updateCatalogLocation, type CatalogFilters } from './catalog-filters'
+import { catalogTrafficKey, useCatalogTraffic } from './use-catalog-traffic'
 import { selectionHasManagedSubscription } from './product-subscriptions'
 
 function useCatalogNavigation() {
@@ -18,8 +19,9 @@ function useCatalogNavigation() {
 
 function useCatalogPage(scope: string, ownerId: number | null) {
   const { admin } = useAdmin()
+  useCatalogTraffic(admin?.id, ownerId)
   return useQuery({
-    queryKey: [...SUBSCRIPTION_QUERY_KEY, admin?.id, scope],
+    queryKey: [...catalogTrafficKey, 'page', admin?.id, scope],
     queryFn: async ({ signal }) => {
       const result = await listSubscriptions(scope, signal)
       if (ownerId !== null && result.owner_scope_id !== ownerId) throw new Error('Unconfirmed subscription owner')

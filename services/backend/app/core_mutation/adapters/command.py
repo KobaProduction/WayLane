@@ -121,7 +121,7 @@ class CoreOperation(BaseOperation):
     async def _persist_new_core(self, db: AsyncSession, request: CoreCreate, layout: InterfaceLayout | None):
         try:
             if layout:
-                return await create_core_config(db, request, inventory_write_started=True)
+                return await create_core_config(db, request)
             return await create_core_config(db, request)
         except Exception as exc:
             await self._report_core_persistence_failure(db, layout, exc)

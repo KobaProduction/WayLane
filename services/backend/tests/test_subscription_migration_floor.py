@@ -12,12 +12,13 @@ from alembic.operations import Operations
 
 from app.subscription.adapters import identity
 from app.subscription.domain.feed_identity import signed_feed_code
+from tests.database import isolated_url
 
 
 @pytest.mark.asyncio
 async def test_upgrade_fences_previously_revoked_urls_and_retains_current_generation(monkeypatch):
     migration = import_module("app.db.migrations.versions.ce8a4b032e21_link_migration_floor")
-    with sa.create_engine("sqlite://").begin() as connection:
+    with sa.create_engine(isolated_url(sync=True)).begin() as connection:
         connection.exec_driver_sql("CREATE TABLE subscriptions (access_generation BIGINT NOT NULL)")
         connection.exec_driver_sql("INSERT INTO subscriptions VALUES (1), (2)")
         with Operations.context(MigrationContext.configure(connection)):

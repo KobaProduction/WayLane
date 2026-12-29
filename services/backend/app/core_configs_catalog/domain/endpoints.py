@@ -5,6 +5,8 @@ from copy import deepcopy
 from ipaddress import ip_address
 from uuid import UUID
 
+from app.core_configs_catalog.domain.routing_rules import blocked_fallback
+
 TCP = {"vless", "vmess", "trojan", "shadowsocks", "http", "socks", "snell"}
 QUIC = {"tuic", "hysteria2"}
 TLS = {"vless", "vmess", "trojan", "anytls", "naiveproxy"}
@@ -105,11 +107,7 @@ def _new_inbound(entry: dict, name: str, base: str) -> dict:
     entry.update(
         name=name,
         transport="quic" if base in QUIC else "tcp",
-        rules=[{
-            "conditions": {"any_destination": True},
-            "action": "allow",
-            "client_chain": {"protocol": {"type": "direct"}},
-        }],
+        rules=[blocked_fallback()],
     )
     return entry
 

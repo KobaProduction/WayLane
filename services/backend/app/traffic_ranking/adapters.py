@@ -7,14 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
     Subscription,
-    node_agent_blazecore_usage_hours,
+    SubscriptionHWID,
+    blazecore_saved_configs as configs,
+    node_agent_blazecore_peer_hours as peers,
     node_agent_registrations,
-    node_agent_xray_usage_hours,
 )
+from app.db.report_calendar import local_day_bucket
+from app.db.tunnel_identity import tunnel_device_id
+from app.db.usage_hours import HOURS
 
 from .domain import Filters, RankedEntity, Ranking, Sort, TrafficBucket, TrafficCounts, TrafficSnapshot, TrafficSummary
 
-HOURS = union_all(select(node_agent_xray_usage_hours), select(node_agent_blazecore_usage_hours)).subquery("usage_hours")
 NODES = node_agent_registrations
 
 
@@ -26,6 +29,8 @@ def predicates(filters: Filters) -> list:
         clauses.append(HOURS.c.node_uuid == str(filters.node_uuid))
     if filters.subscription_uuid is not None:
         clauses.append(HOURS.c.subscription_uuid == filters.subscription_uuid)
+    if filters.peer_id:
+        clauses.append(HOURS.c.peer_id == filters.peer_id)
     if filters.status:
         clauses.append(Subscription.status == filters.status)
     if filters.excluded_nodes:
@@ -63,6 +68,7 @@ def groups(plan: Ranking):
         name.label("name"),
         status.label("status"),
         *sums(),
+        func.count(HOURS.c.peer_id).label("peer_samples"),
         func.min(HOURS.c.bucket_start).label("first_observed"),
         func.max(HOURS.c.bucket_start).label("last_observed"),
     )
@@ -97,7 +103,12 @@ def bucket_expression(dialect: str, period: str):
 
 
 def series(plan: Ranking, dialect: str):
-    period = bucket_expression(dialect, plan.period).label("period_start")
+    window = plan.filters.window
+    if plan.period == "day" and plan.zone is not UTC and window:
+        bucket = local_day_bucket(dialect, HOURS.c.bucket_start, window.start, window.end, plan.zone)
+    else:
+        bucket = bucket_expression(dialect, plan.period)
+    period = bucket.label("period_start")
     return select_facts(plan).with_only_columns(period, *sums()).group_by(period).order_by(period)
 
 
@@ -108,6 +119,7 @@ OUTPUT_FIELDS = (
     "upload",
     "download",
     "samples",
+    "peer_samples",
     "first_observed",
     "last_observed",
     "total_groups",
@@ -148,13 +160,43 @@ def _counts(row) -> TrafficCounts:
 
 def _ranked_entity(row) -> RankedEntity:
     key = str(row["entity_id"])
-    return RankedEntity(key, row["name"] or key, row["status"], _counts(row))
+    return RankedEntity(key, row["name"] or key, row["status"], _counts(row), bool(row["peer_samples"]))
 
 
 def _summary(row) -> TrafficSummary:
     first, last = row["first_observed"], row["last_observed"]
     return TrafficSummary(row["total_groups"], _counts(row), _timestamp(first) if first is not None else None,
                           _timestamp(last) if last is not None else None)
+
+
+def _peer_rows(node, subject, window):
+    c = peers.c
+    bounds = (c.bucket_start >= window.start, c.bucket_start < window.end) if window else ()
+    keys = c.peer_id, c.device_id, c.inbound_tag, c.config_id, configs.c.name
+    up, down = func.sum(c.uplink), func.sum(c.downlink)
+    return (
+        select(*keys, up.label("upload"), down.label("download"))
+        .select_from(peers.outerjoin(configs, configs.c.id == c.config_id))
+        .where(c.node_uuid == str(node), c.subscription_uuid == subject, *bounds)
+        .group_by(*keys).order_by((up + down).desc(), c.peer_id)
+    )
+
+
+async def peer_breakdown(db, node, subject, window, offset, limit):
+    device = SubscriptionHWID
+    rows = (await db.execute(_peer_rows(node, subject, window).offset(offset).limit(limit + 1))).all()
+    labels = {}
+    if rows:
+        devices = await db.execute(select(device.id, device.created_at, device.device_model, device.device_os).where(
+            device.subscription_uuid == subject))
+        labels = {tunnel_device_id(subject, row.id, row.created_at).hex: row.device_model or row.device_os
+                  for row in devices}
+    return {"has_more": len(rows) > limit, "rows": [
+        {"peer_id": row.peer_id, "device_id": row.device_id, "device": labels.get(row.device_id),
+         "inbound": row.inbound_tag, "configuration": row.name, "config_id": row.config_id,
+         "upload": str(row.upload), "download": str(row.download)}
+        for row in rows[:limit]
+    ]}
 
 
 class SqlTrafficReader:

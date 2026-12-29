@@ -10,7 +10,7 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
@@ -37,6 +37,7 @@ from app.management_mcp.application.changes import stage_assignment, stage_reloa
 from app.management_mcp.domain.access import AccessDenied, Principal
 from app.management_mcp.domain.changes import AssignmentChange, GraceChange, StageConflict
 from tests.core_editor_fixtures import append_modern_entries, modern_draft
+from tests.database import isolated_engine
 from tests.test_saved_blazecore_protected_json import listener
 
 CLOCK = 200
@@ -50,7 +51,7 @@ CAPABILITIES = [
 @pytest_asyncio.fixture
 async def fixture_db(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    db_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'mcp-stage.db'}")
+    db_engine = isolated_engine()
     try:
         async with db_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

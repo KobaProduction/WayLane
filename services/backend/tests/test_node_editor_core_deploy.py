@@ -7,7 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters.server_assignments import server_assignments
 from app.db.base import Base
@@ -25,6 +25,7 @@ from app.routers.node_registry import (
     set_desired_xray,
 )
 from app.tls_material.adapters.vault import encrypt_private_key
+from tests.database import isolated_engine
 
 
 def local_socks():
@@ -36,7 +37,7 @@ def local_socks():
 
 def test_save_core_deploy_rejects_stale_and_preserves_source(tmp_path):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/editor.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -108,7 +109,7 @@ def test_bound_preset_secret_only_goes_to_agent_payload(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/secret.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -214,7 +215,7 @@ def test_assigned_profile_cannot_be_deleted_without_reassigning(tmp_path, monkey
     admin = SimpleNamespace(username="local-test")
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/core-guard.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -263,7 +264,7 @@ def test_saved_core_editor_save_and_restart_use_only_wss_generations(tmp_path):
     from app.routers.node_xray_resources import queue_assigned_editor_cores
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/editor-updates.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -339,7 +340,7 @@ def test_registry_display_name_is_editable_without_touching_node_identity(tmp_pa
         NodeNameUpdate(display_name='invalid\nname')
 
     async def run():
-        engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/rename-node.db')
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)

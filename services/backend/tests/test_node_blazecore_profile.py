@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
@@ -25,7 +25,6 @@ from app.blazecore_profile.adapters import certificate_covers_host
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
 from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY
 from app.db.base import Base
-from app.db.crud.settings import read_blazecore_traffic_accounting, write_blazecore_traffic_accounting
 from app.db.crud.subscription import revoke_subscription_sub
 from app.db.models import (
     Group,
@@ -37,7 +36,6 @@ from app.db.models import (
 )
 from app.db.tls import tls_presets
 from app.models.blazecore_release import BlazeDesiredInput
-from app.models.settings import TrafficAccountingSettings
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import (
     BlazeGroupInput,
@@ -46,6 +44,7 @@ from app.routers.node_registry import (
 )
 from app.tls_material.adapters.pems import validate_certificate_pair
 from app.tls_material.adapters.vault import encrypt_private_key
+from tests.database import isolated_engine, isolated_url
 
 HOST = "vpn.example.test"
 CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
@@ -75,7 +74,7 @@ def test_blaze_certificate_hostname():
 def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/profile.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -159,8 +158,6 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
                 endpoints=await confirmed_blazecore_endpoints(db,subject)
                 assert {inbound.protocol for inbound,_ in endpoints}=={"vless","vmess","trojan"}
                 assert all(inbound.address==HOST and inbound.tls_config.tls=="tls" for inbound,_ in endpoints)
-                assert (await read_blazecore_traffic_accounting(db)).enabled
-                await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=False))
                 assert (await db.get(Subscription,subject)).used_traffic==0
                 rotated = dict(settings, vless={"id": str(uuid4())})
                 await db.execute(update(Subscription).where(Subscription.uuid==subject).values(proxy_settings=rotated))
@@ -168,14 +165,12 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
                 assert await confirmed_blazecore_endpoints(db,subject)==[]
                 await db.execute(update(Subscription).where(Subscription.uuid==subject).values(proxy_settings=settings))
                 await db.commit()
-                await write_blazecore_traffic_accounting(db,TrafficAccountingSettings(enabled=True))
-            # The first confirmed sample establishes a billing baseline.
+            # Only the delta from the first confirmed sample is charged.
             await report(session,1,2,expiry=expiry,sync_id=sync_id,up="10",down="12")
             await report(session,1,2,expiry=expiry,sync_id=sync_id,up="13",down="17")
             await report(session,1,2,expiry=expiry,sync_id=sync_id,up="13",down="17")
             async with sessions() as db:
-                assert (await db.get(Subscription,subject)).used_traffic==8
-                await write_blazecore_traffic_accounting(db,TrafficAccountingSettings(enabled=False))
+                assert (await db.get(Subscription,subject)).used_traffic==18
                 original_keys = (await db.get(Subscription, subject)).proxy_settings
                 await revoke_subscription_sub(db, await db.get(Subscription, subject))
                 assert await confirmed_blazecore_endpoints(db, subject) == []
@@ -257,7 +252,7 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
     editor = load("e42b81d3f0ac_blazecore_native_config.py")
     publication = load("8bbf4e3a79c2_blazecore_xhttp_publications.py")
     catalog = load("71e63d5b9c10_blazecore_saved_configs.py")
-    engine = create_engine(f"sqlite:///{tmp_path}/migration.db")
+    engine = create_engine(isolated_url(sync=True))
     try:
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE node_agent_registrations (node_uuid VARCHAR(36) PRIMARY KEY)")
@@ -317,7 +312,7 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/xhttp.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

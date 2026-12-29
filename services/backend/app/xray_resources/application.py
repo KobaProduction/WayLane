@@ -18,7 +18,6 @@ from .ports import Documents, Resources, RuntimeRefresh
 
 
 async def lock_mutable(resources: Resources, node: str, revision: int):
-    await resources.begin()
     if not await resources.approved(node):
         raise Conflict("Only approved Agents can change Xray resources")
     return checked_mutable(await resources.current(node), revision)
@@ -78,7 +77,6 @@ class XrayResources:
         return {**await self._queue(node, current, config), "core_id": source, "rule_count": count}
 
     async def set_users(self, node: str, tag: str, revision: int, users: list):
-        await self.resources.begin()
         if not await self.resources.approved(node):
             raise Conflict("Only approved Agents can synchronize Xray users")
         if tag in await self.resources.inbound_tags(node):

@@ -10,7 +10,7 @@ from sqlalchemy import delete, insert, select, update
 from app.blazecore_control.domain.official import OFFICIAL_IMAGE_CAPABILITY
 from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY
 from app.blazecore_replacement.adapters.guard import replacement_switching
-from app.db.base import begin_immediate_if_sqlite
+from app.core_runtime.domain import outbound_latency
 from app.db.core_occupancy import core_slot_available, power_in_flight, switching
 from app.db.models import (
     node_agent_blazecore_desired as blaze,
@@ -55,11 +55,12 @@ def blaze_available(row) -> bool:
 
 
 async def _lock(db, node, engine, action):
-    await begin_immediate_if_sqlite(db)
     registration = await _row(db, registrations, node)
     available = xray_available if engine == "xray" else blaze_available
     if not available(registration) or CAPABILITY not in (registration["capabilities"] or []):
         raise Conflict("node_not_ready")
+    if action == "latency" and outbound_latency.CAPABILITY not in registration["capabilities"]:
+        raise Conflict("latency_unsupported")
     if action == "prepare" and PREPARE not in registration["capabilities"]:
         raise Conflict("prepare_unsupported")
     if action in {"disable", "enable"} and POWER not in registration["capabilities"]:
@@ -118,16 +119,15 @@ async def _request(db, node, engine, action, generation, artifact):
     current = await _lock(db, node, engine, action)
     if generation != (current["generation"] if current else 0):
         raise Conflict("stale_generation")
+    if action == "latency":
+        return generation, await _latency_target(db, node, engine, current, artifact)
     if action == "prepare":
         return generation + 1, artifact
     if action == "install" and engine == "xray":
         await _install_xray(db, node, generation, artifact, current)
         return generation + 1, artifact
     if action == "reset" and engine == "xray" and current:
-        await _detach_xray(db, node)
-        await db.execute(update(xray).where(xray.c.node_uuid == node).values(
-            generation=generation + 1, action="reset", config=None, source_core_id=None, release_install_image=None,
-            runtime_status="pending", reported_at=None, last_error=None, updated_at=datetime.now(UTC)))
+        await _reset_xray(db, node, generation + 1)
         return generation + 1, {}
     if action == "enable" and current and current.get("last_error") == "switch_detached":
         raise Conflict("reinstall_required")
@@ -137,8 +137,33 @@ async def _request(db, node, engine, action, generation, artifact):
     return generation, await _profile_guard(db, node, engine, action, generation)
 
 
+async def _reset_xray(db, node, generation):
+    await _detach_xray(db, node)
+    await db.execute(update(xray).where(xray.c.node_uuid == node).values(
+        generation=generation, action="reset", config=None, source_core_id=None, release_install_image=None,
+        runtime_status="pending", reported_at=None, last_error=None, updated_at=datetime.now(UTC)))
+
+
+async def _latency_target(db, node, engine, current, request):
+    if not _confirmed(current, "running"):
+        raise Conflict("not_running")
+    generation = current["generation"]
+    guard = await _profile_guard(db, node, engine, "latency", generation)
+    if engine == "blazecore":
+        profile = await _row(db, profiles, node)
+        identity = (profile["source_config_id"], profile["source_config_revision"]) if profile else None
+    elif current["source_core_id"] is not None:
+        identity = (str(current["source_core_id"]), None)
+    else:
+        source = await _row(db, sources, node)
+        identity = (source["config_id"], source["revision"]) if source else None
+    if identity != (request["config_id"], request["source_revision"]):
+        raise Conflict("configuration_changed")
+    return {**guard, "tags": request["tags"], "timeout": request["timeout"]}
+
+
 async def _profile_guard(db, node, engine, action, generation):
-    if engine != "blazecore" or action not in POWER_ACTIONS:
+    if engine != "blazecore" or action not in {*POWER_ACTIONS, "latency"}:
         return {}
     profile = await _row(db, profiles, node)
     if not profile:
@@ -169,7 +194,7 @@ async def queue_locked(db, node, engine, action, target, payload, follow=False):
             return _view(previous)
     if previous and _status(previous) in {"pending", "sent"} and (action == "prepare" or previous["generation"] == target):
         raise Conflict("command_pending")
-    lifetime = {"prepare": 300, "install": 300, "logs": 90 if follow else 15}.get(action, 60)
+    lifetime = {"prepare": 300, "install": 300, "latency": 40, "logs": 90 if follow else 15}.get(action, 60)
     values = {"node_uuid": node, "operation": action, "operation_id": str(uuid4()), "generation": target,
                   "engine": engine, "status": "pending", "request": payload, "events": [], "expires_at": int(time()) + lifetime}
     await db.execute(delete(commands).where(key))
@@ -274,7 +299,7 @@ async def _receipt_target(db, node, message, payload):
     query = select(commands).where(_key(node, message.operation),
                                    commands.c.operation_id == payload.get("operation_id")).with_for_update()
     row = (await db.execute(query)).mappings().one_or_none()
-    if not row or (row["operation"] == "logs" and row["expires_at"] <= time()):
+    if not row or (row["operation"] in {"logs", "latency"} and row["expires_at"] <= time()):
         return None
     follow = row["status"] == "ok" and _live_tail(row, row["engine"], row["generation"])
     if row["status"] != "sent" and not follow:
@@ -302,13 +327,21 @@ def _prepared_matches(row, payload):
     return row["expires_at"] > time() and all(payload.get(k) == row["request"][k] for k in ("image", "version"))
 
 
+def _command_events(row, status, payload):
+    if row["operation"] == "logs":
+        return _events(payload.get("events", []))
+    if row["operation"] == "latency" and status == "ok":
+        return outbound_latency.validated_delays(row["request"]["tags"], payload.get("delays"))
+    return []
+
+
 async def receive_result(db, node, message, payload):
     row = await _receipt_target(db, node, message, payload)
     if not row:
         return
     if message.status == "unconfirmed":
         return "observe"
-    events = _events(payload.get("events", [])) if message.operation == "logs" else []
+    events = _command_events(row, message.status, payload)
     if message.operation in {"install", "reset"}:
         await _finish(db, row, message.status == "ok", payload)
     status = message.status

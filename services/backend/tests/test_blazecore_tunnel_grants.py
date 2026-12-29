@@ -1,5 +1,6 @@
 """Disposable panel database and binary control envelopes for dynamic WG peers."""
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
@@ -11,7 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.domain.release import BLAZE_CORE_ID, BLAZE_STABLE_IMAGE
 from app.core_configs_catalog.adapters import tunnel_grants as tunnels
@@ -40,12 +41,14 @@ from app.models.settings import HWIDSettings
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import set_desired_blazecore
 from app.subscription.adapters.renderers.share import tunnel_targets
+from tests.database import isolated_engine
 from tests.test_node_blazecore_access import CAPS, access_payload
 from tests.test_saved_blazecore_wireguard_editor import sample
 
 
 async def _running(sessions, node, secret):
     caps = [*CAPS, *control._DOCUMENT_CAPABILITIES, control.BLAZE_PROFILE_CAPABILITY, control.PEER_CAPABILITY]
+    caps.append(control.PEER_USAGE)
     async with sessions() as db:
         await db.execute(insert(node_agent_registrations).values(
             node_uuid=str(node), secret_hash=hashlib.sha256(secret.encode()).hexdigest(),
@@ -92,10 +95,10 @@ async def _bind_devices(db, node, epoch):
 @pytest.mark.asyncio
 async def test_last_listener_removed_only_after_receipt(tmp_path, monkeypatch):
     from app.blazecore_apply.adapters import BackendProfiles
-    from app.db.models import blazecore_apply_plans as plans
+    from app.db.models import CoreConfig, blazecore_apply_plans as plans
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/remove.db")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(control, "SessionLocal", sessions)
     node, epoch = uuid4(), uuid4()
@@ -104,6 +107,8 @@ async def test_last_listener_removed_only_after_receipt(tmp_path, monkeypatch):
             await conn.run_sync(Base.metadata.create_all)
         session = await _running(sessions, node, f"wl_node_{node}_synthetic_only")
         async with sessions() as db:
+            db.add(CoreConfig(name="default", config={"inbounds": []}))
+            await db.flush()
             owner = await _bind_devices(db, node, epoch)
             profile = (await db.execute(select(profiles))).mappings().one()
             await BackendProfiles(db).remember_active(profile)
@@ -295,11 +300,9 @@ async def _fill_sibling_listener(db):
 
 @pytest.mark.asyncio
 async def test_admission_checks_runtime_capacity_and_revalidates_static_routes(tmp_path, monkeypatch):
-    from app.db.crud.settings import write_blazecore_traffic_accounting
-    from app.models.settings import TrafficAccountingSettings
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/admission.db")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(control, "SessionLocal", sessions)
     node = uuid4()
@@ -311,7 +314,7 @@ async def test_admission_checks_runtime_capacity_and_revalidates_static_routes(t
         async with sessions() as db:
             owner = await _bind_devices(db, node, epoch)
             await session.receive(control.new_message("blazecore_access", str(node), core_id=BLAZE_CORE_ID,
-                                                      generation=1, payload={**access_payload(epoch), "runtime_generation": "1"}))
+                                                      generation=1, payload={**access_payload(epoch), "peer_traffic_ready": True, "runtime_generation": "1"}))
             uuid, nonce = owner.uuid, owner.access_nonce
             await reconcile_wireguard_subnets(db)
             await db.commit()
@@ -352,7 +355,6 @@ async def test_admission_checks_runtime_capacity_and_revalidates_static_routes(t
             assert len(await owned_leases(db, [uuid])) == 3
             db.add(Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}))
             await db.commit()
-            assert await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
             await db.commit()
             seed, _ = await fetch("device-3")
             assert seed == bytes([3]) * 32
@@ -368,11 +370,21 @@ async def test_maximum_peer_snapshot_fits_transport_and_needs_one_ack():
     report = BlazeAccessReport.model_validate(access_payload(uuid4()))
     grants = [
         {"inbound": "a" * 128, "public_key": device_keys(i.to_bytes(32, "big"), bytes(32))[1],
+         "subject_id": str(uuid4()), "device_id": uuid4().hex, "peer_id": uuid4().hex,
          "allowed_ips": [f"fd54:ab12:34cd:{prefix:x}::{i:x}/128" for prefix in range(0x1100, 0x1110)],
          "expires_at": int(datetime.now(UTC).timestamp()) + 90}
         for i in range(2, 4098)
     ]
     await session._send_tunnel_peers(1, report, "2", grants)
+    # The retiring snapshot and its replacement can both have final readings.
+    rows = [[peer["peer_id"], str(i), "11", "15"] for i, peer in enumerate(grants, 1)]
+    rows.extend([[uuid4().hex, str(i), "2", "7"] for i in range(4097, 8193)])
+    counters = {**access_payload(uuid4()), "peer_usage": rows, "peer_sync_id": str(uuid4()),
+                "peer_profile_revision": "2", "peer_traffic_ready": True}
+    assert len(BlazeAccessReport.model_validate(counters).peer_usage) == 8192
+    frame = control.new_message("blazecore_access", str(uuid4()), core_id=BLAZE_CORE_ID,
+                                generation=1, payload=counters)
+    assert frame.ByteSize() < control.MAX_BINARY_FRAME
     assert session.outgoing.qsize() == 8
     for part in range(1, 9):
         frame = session.outgoing.get_nowait().SerializeToString()
@@ -388,7 +400,7 @@ async def test_peer_presence_requires_fresh_report_and_verified_restart(tmp_path
     from app.core_configs_catalog.adapters.wireguard_inventory import deployed_interfaces
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/presence.db")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(control, "SessionLocal", sessions)
     monkeypatch.setattr(tunnels, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
@@ -396,7 +408,7 @@ async def test_peer_presence_requires_fresh_report_and_verified_restart(tmp_path
     secret = f"wl_node_{node}_synthetic_only"
 
     async def report(session, epoch, **extra):
-        data = {**access_payload(epoch), "runtime_generation": "1", **extra}
+        data = {**access_payload(epoch), "peer_traffic_ready": True, "runtime_generation": "1", **extra}
         await session.receive(control.new_message("blazecore_access", str(node), core_id=BLAZE_CORE_ID,
                                                   generation=1, payload=data))
 
@@ -413,8 +425,15 @@ async def test_peer_presence_requires_fresh_report_and_verified_restart(tmp_path
             await reconcile_wireguard_subnets(db)
             await db.commit()
             assert not await available()
+            await report(session, old, peer_traffic_ready=False)
+            await session._push_tunnel_peers()
+            assert not await available() and session.outgoing.empty()
             await report(session, old)
             assert await available()
+            session._session_capabilities.remove(control.PEER_USAGE)
+            await session._push_tunnel_peers()
+            assert session.outgoing.empty()
+            session._session_capabilities.add(control.PEER_USAGE)
             obs = await db.scalar(select(node_agent_registrations.c.peer_observation))
             await db.execute(update(node_agent_registrations).values(peer_observation={**obs, "at": obs["at"] - 36}))
             await db.commit()
@@ -455,10 +474,186 @@ async def test_peer_presence_requires_fresh_report_and_verified_restart(tmp_path
         await engine.dispose()
 
 
+def test_withdrawn_peer_tolerates_refresh_before_final_reading():
+    from app.blazecore_peer_usage.domain import PeerReceipt, confirmed_samples
+
+    subject, epoch = uuid4(), uuid4()
+    grant = {"peer_id": "a" * 32, "subject_id": str(subject), "device_id": "b" * 32,
+             "inbound": "tunnel", "expires_at": 20}
+    initial = PeerReceipt.issued("initial", 1, str(epoch), "1", "2", [grant], None, 5)
+    removed = PeerReceipt.issued("removed", 1, str(epoch), "1", "2", [], initial, 10)
+    refresh = PeerReceipt.issued("refresh", 1, str(epoch), "1", "2", [], removed, 15)
+    report = SimpleNamespace(epoch=epoch, runtime_generation="1", peer_profile_revision="2", peer_sync_id="refresh",
+                             peer_usage=[(grant["peer_id"], "2", "1100", "400")])
+    sample, = confirmed_samples(refresh, 1, report)
+    assert sample.binding.subject == subject
+    assert not PeerReceipt.issued("expired", 1, str(epoch), "1", "2", [], refresh, 20).retired
+
+
+@pytest.mark.asyncio
+async def test_mixed_report_quota_and_unobserved_peer_after_accounting_gap(tmp_path, monkeypatch):
+    from app.db.inbound_admission import admitted_subscription_pairs
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    engine = isolated_engine()
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(control, "SessionLocal", sessions)
+    monkeypatch.setattr(tunnels, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
+    node, epoch = uuid4(), uuid4()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        session = await _running(sessions, node, f"wl_node_{node}_synthetic_only")
+        async with sessions() as db:
+            owner = await _bind_devices(db, node, epoch)
+            subject = owner.uuid
+            db.add(Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}))
+            await db.execute(update(Subscription).where(Subscription.uuid == subject).values(data_limit=10))
+            await db.commit()
+            data = {**access_payload(epoch), "peer_traffic_ready": True, "runtime_generation": "1"}
+            await session.receive(control.new_message("blazecore_access", str(node), core_id=BLAZE_CORE_ID,
+                                                      generation=1, payload=data))
+            await session.push_desired()
+            batch = MessageToDict(session.outgoing.get_nowait().payload, preserving_proto_field_name=True)
+            peer = batch["peers"][0]["peer_id"]
+            data.update(peer_sync_id=batch["sync_id"], peer_profile_revision="2")
+
+            async def verified(tx, generation, report, now):
+                eligible = await tx.execute(admitted_subscription_pairs(now))
+                if subject not in {row.subscription_uuid for row in eligible}:
+                    return []
+                _, up, down, expires = report.scopes["proxy"].usage[0]
+                return [("proxy", subject, 2, "digest", up, down, int(expires))]
+
+            monkeypatch.setattr(session, "_verified_scopes", verified)
+
+            async def observe(**fields):
+                report = control.BlazeAccessReport.model_validate({**data, **fields})
+                assert await session._record_current_blaze_access(1, report)
+                return await db.scalar(select(Subscription.used_traffic).where(Subscription.uuid == subject))
+
+            # A migrated opt-out must survive a report that omits its peers.
+            from app.db.models import node_agent_blazecore_peer_rebase
+            await db.execute(insert(node_agent_blazecore_peer_rebase).values(node_uuid=str(node)))
+            await db.commit()
+            assert await observe(peer_usage_gap=True) == 0
+            expires = str(int(datetime.now(UTC).timestamp()) + 90)
+
+            async def mixed(peer_up, proxy_up):
+                scopes = {"proxy": {"active": 1, "revision": "1", "usage": [[subject, proxy_up, "0", expires]]}}
+                return await observe(peer_usage=[[peer, "1", peer_up, "400"]], scopes=scopes)
+
+            assert await mixed("1100", "100") == 0
+            assert await mixed("1112", "150") == 62
+            assert await mixed("1112", "150") == 62
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_peer_usage_is_bound_to_session_profile_and_device(tmp_path, monkeypatch):
+    from app.db.models import (
+        node_agent_blazecore_peer_hours as hours,
+        node_agent_xray_usage_cursors as xray,
+        node_agent_xray_usage_hours as xray_hours,
+    )
+    from app.node_observability.adapters import SQLObservations
+    from app.routers import node_presence_http as sse
+    from tests.test_node_presence_sse import decode
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    engine = isolated_engine()
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(control, "SessionLocal", sessions)
+    monkeypatch.setattr(tunnels, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
+    node, epoch = uuid4(), uuid4()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        session = await _running(sessions, node, f"wl_node_{node}_synthetic_only")
+
+        monkeypatch.setattr(sse, "SessionLocal", sessions)
+
+        async def send(**fields):
+            data = {**access_payload(epoch), "peer_traffic_ready": True, "runtime_generation": "1", **fields}
+            await session.receive(control.new_message("blazecore_access", str(node), core_id=BLAZE_CORE_ID,
+                                                      generation=1, payload=data))
+
+        async with sessions() as db:
+            owner = await _bind_devices(db, node, epoch)
+            db.add(Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}))
+            await db.commit()
+            subject = owner.uuid
+            await send()
+            await session.push_desired()
+            batch = MessageToDict(session.outgoing.get_nowait().payload, preserving_proto_field_name=True)
+            a, b = batch["peers"]
+            assert a["subject_id"] == b["subject_id"] == str(owner.uuid)
+            assert a["device_id"] != b["device_id"] and a["peer_id"] != b["peer_id"]
+
+            async def report(up, sync=batch["sync_id"], revision="2"):
+                await send(peer_sync_id=sync, peer_profile_revision=revision, peer_usage=[
+                    [a["peer_id"], "1", str(up), "20"], [b["peer_id"], "2", "30", "40"],
+                    ["a" * 32, "3", "1000", "1000"],
+                ])
+
+            async def used():
+                await db.commit()
+                return await db.scalar(select(Subscription.used_traffic).where(Subscription.uuid == subject))
+
+            await report(999, str(uuid4()))
+            await report(999, revision="3")
+            assert await used() == 0
+            feed = sse._events(None, None, str(node))
+            try:
+                decode(await anext(feed), "nodes.snapshot")
+                await report(10)
+                changed = decode(await asyncio.wait_for(anext(feed), 2), "nodes.changed")
+                assert changed["observations"][0]["total_uplink"] == "40"
+                assert changed["observations"][0]["total_downlink"] == "60"
+            finally:
+                await feed.aclose()
+            await report(10)
+            await report(5)
+            await report(17)
+            assert await used() == 107
+            rows = (await db.execute(select(hours))).mappings().all()
+            assert {r["device_id"]: (r["uplink"], r["downlink"]) for r in rows} == {
+                a["device_id"]: (17, 20), b["device_id"]: (30, 40),
+            }
+            assert {r["config_id"] for r in rows} == {await db.scalar(select(profiles.c.source_config_id))}
+            await report(22)
+            assert await used() == 112
+            await delete_subscription_hwid(db, subject, "device-3")
+            await session.push_desired()
+            newer = MessageToDict(session.outgoing.get_nowait().payload, preserving_proto_field_name=True)
+            assert len(newer["peers"]) == 1
+            await report(999)
+            await report(27, newer["sync_id"])
+            await report(67, newer["sync_id"])
+            assert await used() == 117
+            observations = SQLObservations(db)
+            totals = await observations.counters(10, {str(node)})
+            assert [(r["total_uplink"], r["total_downlink"]) for r in totals] == [(57, 60)]
+            records = await observations.hours(datetime.now(UTC) - timedelta(days=1), str(node), subject, 10)
+            assert sum(r["uplink"] + r["downlink"] for r in records) == 117
+            at = records[0]["bucket_start"]
+            common = {"node_uuid": str(node), "subscription_uuid": subject, "uplink": 12, "downlink": 34}
+            await db.execute(insert(xray_hours).values(**common, bucket_start=at))
+            await db.execute(insert(xray).values(**common, epoch_started_at=at, observed_at=at, total_uplink=12, total_downlink=34))
+            assert await observations.counters(10, set()) == []
+            combined = await observations.counters(10)
+            assert [(r["total_uplink"], r["total_downlink"]) for r in combined] == [(69, 94)]
+            records = await observations.hours(datetime.now(UTC) - timedelta(days=1), str(node), subject, 10)
+            assert sum(r["uplink"] + r["downlink"] for r in records) == 163
+    finally:
+        await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_device_removal_and_admission_replace_the_confirmed_peer_set(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/peers.db")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(control, "SessionLocal", sessions)
     policy = HWIDSettings()
@@ -470,7 +665,7 @@ async def test_device_removal_and_admission_replace_the_confirmed_peer_set(tmp_p
         session = await _running(sessions, node, f"wl_node_{node}_synthetic_only")
 
         async def report(generation, sync_id=None):
-            data = {**access_payload(epoch), "runtime_generation": str(generation)}
+            data = {**access_payload(epoch), "peer_traffic_ready": True, "runtime_generation": str(generation)}
             if sync_id:
                 data.update(peer_sync_id=sync_id, peer_profile_revision="2")
             await session.receive(control.new_message("blazecore_access", str(node), core_id=BLAZE_CORE_ID,
@@ -487,7 +682,7 @@ async def test_device_removal_and_admission_replace_the_confirmed_peer_set(tmp_p
             await report(1)
             first = await delivery()
             assert [p["allowed_ips"] for p in first["peers"]] == [["10.77.0.3/32"], ["10.77.0.4/32"]]
-            assert all(set(p) == {"inbound", "allowed_ips", "public_key", "expires_at"} for p in first["peers"])
+            assert all(set(p) == {"inbound", "allowed_ips", "public_key", "expires_at", "peer_id", "device_id", "subject_id"} for p in first["peers"])
             assert first["peers"][0]["public_key"] == device_keys(bytes([3]) * 32, owner.access_nonce)[1]
             await report(2, first["sync_id"])
             await session.push_desired()

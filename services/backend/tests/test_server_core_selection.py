@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_control.adapters import SQLBlazeState
 from app.blazecore_control.domain import StateConflict as BlazeConflict
@@ -42,6 +42,7 @@ from app.routers.saved_core_configs import blazecore_config_assignments
 from app.xray_admission_projection.adapters import inject_managed_subscriptions, managed_inbound_tags
 from app.xray_control.adapters import SQLControlState
 from app.xray_control.domain import Change, Current, StateConflict as XrayConflict, check_desired_change
+from tests.database import isolated_engine
 
 
 async def assert_blocked(db, node, starting_xray):
@@ -75,7 +76,7 @@ async def check_switch(db, starting_xray):
 @pytest.mark.parametrize("starting_xray", [True, False])
 def test_one_confirmed_engine(tmp_path, starting_xray):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/selection.db")
+        engine = isolated_engine()
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
@@ -101,7 +102,7 @@ def listeners():
 
 def test_portable_routes_are_preserved_or_rejected_whole():
     entries = listeners()
-    entries[1]["rules"][0] = {"conditions": {"any_destination": True}, "action": "block"}
+    entries[0]["rules"][0] = {"conditions": {"any_destination": True}, "action": "allow", "client_chain": "direct"}
     config = project_xray(entries, limit=2).config
     assert [item["outboundTag"] for item in config["routing"]["rules"]] == ["direct", "block"]
     assert config["outbounds"][0]["protocol"] == "blackhole"
@@ -175,7 +176,7 @@ def test_shared_document_deployment(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/shared.db")
+        engine = isolated_engine()
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)

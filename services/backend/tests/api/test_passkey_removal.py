@@ -1,4 +1,4 @@
-"""Registered passkey removal endpoints against disposable SQLite accounts."""
+"""Registered passkey removal endpoints against disposable TimescaleDB accounts."""
 
 import asyncio
 from types import SimpleNamespace

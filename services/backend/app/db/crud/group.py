@@ -1,4 +1,3 @@
-import re
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
@@ -104,10 +103,6 @@ async def create_group(db: AsyncSession, group: GroupCreate) -> Group:
 
 
 def _group_name_matches(db: AsyncSession, term: str):
-    if db.get_bind().dialect.name == "sqlite":
-        # SQLite's lower()/NOCASE handle only ASCII. SQLAlchemy's SQLite
-        # REGEXP uses Unicode-aware Python re.search; the pattern is a bound literal.
-        return Group.name.regexp_match("(?i)" + re.escape(term))
     return Group.name.icontains(term, autoescape=True)
 
 

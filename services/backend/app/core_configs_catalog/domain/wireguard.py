@@ -9,6 +9,7 @@ from ipaddress import IPv4Address, ip_address, ip_interface, ip_network
 from typing import NotRequired, TypedDict
 
 from app.core_configs_catalog.domain import _operator_listener_name
+from app.core_configs_catalog.domain.routing_rules import blocked_fallback
 
 _AMNEZIA_FIELDS = frozenset({"version", "s1", "s2", "h1", "h2", "h3", "h4"})
 
@@ -109,7 +110,7 @@ def default_tunnel_rules() -> list[dict]:
     ]
     return [
         {"conditions": {"ip_cidr": local}, "action": "block"},
-        {"conditions": {"any_destination": True}, "action": "allow"},
+        blocked_fallback(),
     ]
 
 

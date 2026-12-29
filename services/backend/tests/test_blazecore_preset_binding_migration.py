@@ -7,8 +7,10 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
+from tests.database import isolated_url
 
-def test_blazecore_preset_reference_migration_on_isolated_sqlite(tmp_path):
+
+def test_blazecore_preset_reference_migration_on_isolated_timescale(tmp_path):
     migration = Path("app/db/migrations/versions/48f90b2e8a61_blazecore_preset_bindings.py")
     spec = importlib.util.spec_from_file_location("migration_48f90b2e8a61", migration)
     assert spec and spec.loader
@@ -17,7 +19,7 @@ def test_blazecore_preset_reference_migration_on_isolated_sqlite(tmp_path):
     assert script.revision == "48f90b2e8a61"
     assert script.down_revision == "5c81ae320d19"
 
-    engine = sa.create_engine(f"sqlite:///{tmp_path / 'migration.db'}")
+    engine = sa.create_engine(isolated_url(sync=True))
     try:
         with engine.begin() as connection:
             schema = sa.MetaData()

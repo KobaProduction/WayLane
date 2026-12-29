@@ -8,8 +8,8 @@ from app.xray_traffic.domain import Bytes, Cursor
 
 
 class TrafficStore(Protocol):
-    async def lock_reporting_scope(self, subscriptions: tuple[UUID, ...]) -> tuple[bool, bool]:
-        """Return (billing enabled, managed inbounds exist), after locking required rows."""
+    async def lock_reporting_scope(self, subscriptions: tuple[UUID, ...]) -> bool:
+        """Lock subscriptions and Node, then report whether managed inbounds exist."""
         ...
 
     async def known_subscriptions(self, subscriptions: tuple[UUID, ...]) -> set[UUID]: ...

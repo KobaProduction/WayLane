@@ -130,5 +130,5 @@ async def test_automatic_work_commits_deferral_even_when_manual_is_the_only_targ
     store.lock_targets.return_value = [pending]
     assert await enqueue_changes(store, commit=True, max_targets=3) == 0
     assert store.mock_calls == [
-        call.has_bindings(), call.begin(), call.lock_targets(4), call.defer_blocked([NODE]), call.commit(),
+        call.has_bindings(), call.lock_targets(4), call.defer_blocked([NODE]), call.commit(),
     ]

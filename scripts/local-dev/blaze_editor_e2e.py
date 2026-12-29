@@ -10,6 +10,7 @@ No full panel lifespan, production Agent/container, or image verification here.
 from __future__ import annotations
 
 import argparse
+from timescaledb import disposable_dsn
 import asyncio
 from datetime import UTC, datetime
 import hashlib
@@ -103,7 +104,7 @@ async def run(args, tools, state):
         "PATH": path,
         "HOME": home,
         "PYTHONUNBUFFERED": "1",
-        "SQLALCHEMY_DATABASE_URL": f"sqlite+aiosqlite:///{state / 'editor.sqlite3'}",
+        "SQLALCHEMY_DATABASE_URL": disposable_dsn(),
         "SUDO_USERNAME": "waylane_editor_smoke",
         "SUDO_PASSWORD": secrets.token_urlsafe(32),
         "JWT_ACCESS_TOKEN_EXPIRE_MINUTES": "7",

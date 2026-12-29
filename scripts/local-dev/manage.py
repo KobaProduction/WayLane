@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Manage WayLane standalone local backend and live frontend development.
 
-Run real application APIs and business logic against private SQLite; never contact live infra.
+Run real application APIs and business logic against private TimescaleDB; never contact live infra.
 Only two configured, scoped local ports and the repository-owned ignored runtime are used.
 """
 
@@ -17,7 +17,7 @@ import re
 import shutil
 import signal
 import socket
-import sqlite3
+from timescaledb import database, owner_credentials, verify_database
 import stat
 import subprocess
 import time
@@ -288,9 +288,9 @@ def stop_owned(name: str) -> None:
 
 def credentials() -> None:
     """Reveal only the isolated local admin login on explicit operator request."""
-    db_path = STATE / "waylane-local.sqlite3"
-    path = STATE / "owner-credentials.json"
-    if path.is_symlink() or db_path.is_symlink() or not path.is_file() or not db_path.is_file():
+    db_path = STATE / "timescaledb"
+    path = owner_credentials(STATE)
+    if path.is_symlink() or db_path.is_symlink() or not path.is_file() or not db_path.is_dir():
         raise LocalError("Local environment not initialized; run `up` first")
     metadata = path.stat()
     if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
@@ -362,25 +362,14 @@ def check(host: str) -> None:
     check_hmr_websocket(host)
     require_http("Vite API proxy (not SPA fallback)",
                  frontend + "/api/waylane-local-dev-missing-route", 404, json_type=True)
-    database = STATE / "waylane-local.sqlite3"
-    if database.is_symlink() or not database.exists():
-        raise LocalError("Local development database missing or symlinked")
-    with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not {"admins", "subscriptions", "core_configs", "blazecore_saved_configs", "node_agent_blazecore_profiles"} <= tables:
-            raise LocalError("Local database does not match current WayLane tables")
-        accounts = db.execute("SELECT username FROM admins").fetchall()
-        if ("waylane_local_admin",) not in accounts:
-            raise LocalError("Default local admin is missing from the SQLite database")
-        columns = {row[1] for row in db.execute("PRAGMA table_info(node_agent_blazecore_profiles)")}
-        if not {"source_config_id", "source_config_revision"} <= columns:
-            raise LocalError("Local database lacks current BlazeCore assignment schema")
-    print("READY: real FastAPI lifespan + OpenAPI; local API auth 401; Vite 200; HMR WebSocket 101; API proxy 404; SQLite schema")
+    verify_database()
+    print("READY: real FastAPI lifespan + OpenAPI; local API auth 401; Vite 200; HMR WebSocket 101; API proxy 404; TimescaleDB schema")
     print(f"Playwright MCP URL: {browser_url(host)}")
 
 
 def up(host: str) -> None:
     prepared()
+    database("start")
     started: list[str] = []
     try:
         if owned_pid("backend") is None:
@@ -421,7 +410,8 @@ def main() -> None:
             elif args.action == "down":
                 for name in ("frontend", "backend"):
                     stop_owned(name)
-                print("Local SQLite/credentials preserved")
+                database("stop")
+                print("Local TimescaleDB/credentials preserved")
             else:
                 host = private_bind_ip()
                 if args.action == "up":

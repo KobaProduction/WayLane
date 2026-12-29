@@ -14,6 +14,7 @@ import (
 const blazePeerCapability = "blazecore.wireguard-peers.v2"
 
 type blazePeer struct {
+	peerLabels
 	Inbound   string   `json:"inbound"`
 	Public    string   `json:"public_key"`
 	Addresses []string `json:"allowed_ips"`
@@ -49,7 +50,7 @@ func decodePeerSync(message *controlEnvelope, now time.Time) (blazePeerSync, err
 	for _, peer := range wire.Peers {
 		key, err := base64.StdEncoding.Strict().DecodeString(peer.Public)
 		if err != nil || len(key) != 32 || base64.StdEncoding.EncodeToString(key) != peer.Public || bytes.Equal(key, make([]byte, 32)) ||
-			peer.Inbound == "" || len(peer.Inbound) > 128 || len(peer.Addresses) == 0 || len(peer.Addresses) > 16 ||
+			!peer.peerLabels.valid() || peer.Inbound == "" || len(peer.Inbound) > 128 || len(peer.Addresses) == 0 || len(peer.Addresses) > 16 ||
 			peer.Expires <= now.Unix() || peer.Expires > now.Unix()+maxBlazeLeaseSeconds {
 			return wire, errBlazeRejected
 		}

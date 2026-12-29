@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.crud.subscription import (
@@ -23,14 +23,14 @@ from app.db.subscription_reconcile import subscription_reconcile_state
 from app.routers import subscriptions
 from app.subscription.adapters import management, single_lifecycle
 from app.subscription.adapters.management import SubscriptionManagementOperation
+from tests.database import isolated_engine
 
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'mutations.db').as_posix()}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
-            await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
             await conn.run_sync(Base.metadata.create_all)
         yield async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
     finally:
@@ -117,12 +117,12 @@ async def _scheduler_revalidates_current_mutation_facts(sessions):
 
 
 @pytest.mark.asyncio
-async def test_sqlite_reissue_orders_generations(sessions, monkeypatch):
+async def test_timescale_reissue_orders_generations(sessions, monkeypatch):
     await _reissue_preserves_each_committed_generation(sessions, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_sqlite_scheduler_revalidates_renewal_and_quota(sessions):
+async def test_timescale_scheduler_revalidates_renewal_and_quota(sessions):
     await _scheduler_revalidates_current_mutation_facts(sessions)
 
 

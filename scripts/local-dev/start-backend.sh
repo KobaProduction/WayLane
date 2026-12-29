@@ -7,12 +7,13 @@ BACKEND_PORT="${WAYLANE_LOCAL_DEV_BACKEND_PORT:-8321}"
   echo "Invalid private backend port" >&2
   exit 2
 }
-# Only the repository-owned local SQLite database is accepted.
+# Only the repository-owned local TimescaleDB database is accepted.
 RUNTIME="$ROOT/.runtime/local-dev"
 [[ ! -L "$ROOT/.runtime" && ! -L "$RUNTIME" ]] || { echo "Symlinked runtime refused" >&2; exit 2; }
 umask 077
 cd "$ROOT/services/backend"
-export SQLALCHEMY_DATABASE_URL="sqlite+aiosqlite:///$RUNTIME/waylane-local.sqlite3"
+SQLALCHEMY_DATABASE_URL="$(PYTHONPATH="$ROOT/scripts/local-dev" .venv/bin/python -c 'from timescaledb import local_dsn; print(local_dsn())')"
+export SQLALCHEMY_DATABASE_URL
 export NATS_ENABLED=false
 export TESTING=false
 export ROLE=all-in-one

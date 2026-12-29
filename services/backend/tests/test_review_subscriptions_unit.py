@@ -9,8 +9,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, inspect as sa_inspect, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import base
 from app.db.crud.subscription import (
@@ -33,6 +32,7 @@ from app.models.settings import HWIDSettings
 from app.models.subscription_models import SubscriptionNotificationResponse
 from app.operator_context.adapters import OperatorType
 from app.subscription.adapters.public_feed import SubscriptionOperation
+from tests.database import isolated_engine
 
 
 def _subscription_stub() -> SimpleNamespace:
@@ -90,11 +90,7 @@ async def test_core_managed_active_projection_does_not_rewrite_status():
 
 @pytest.fixture
 async def db_session():
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    engine = isolated_engine()
     async with engine.begin() as conn:
         await conn.run_sync(base.Base.metadata.create_all)
     factory = async_sessionmaker(bind=engine, expire_on_commit=False)

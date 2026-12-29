@@ -5,17 +5,18 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import Subscription, node_agent_xray_managed_inbounds, node_agent_xray_usage_cursors
 from app.routers.node_registry import create_classic_node
 from app.xray_traffic.adapters import XrayTrafficSample, XrayTrafficSnapshot, record_xray_traffic
+from tests.database import isolated_engine
 
 
 def test_uuid_only_counters_and_idempotent_retransmission(tmp_path):
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/uuid-stats.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)

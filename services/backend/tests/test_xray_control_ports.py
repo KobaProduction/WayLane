@@ -24,7 +24,7 @@ def test_saved_profile_is_fenced_before_configuration_read_and_write():
         state.current.return_value = Current(3, "running", "old", {}, "region", 2)
         with pytest.raises(StateConflict, match="generation changed"):
             await service.deploy(Deploy("n", 4, 2, None))
-        assert state.mock_calls == [call.begin(), call.node("n"), call.current("n", row_lock=True)]
+        assert state.mock_calls == [call.node("n"), call.current("n", row_lock=True)]
         guard.saved.assert_not_awaited()
         state.write_and_commit.assert_not_awaited()
 

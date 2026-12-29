@@ -1,5 +1,5 @@
 export const catalogStatuses = ['active', 'disabled', 'on_hold', 'limited', 'expired'] as const
-export const catalogSorts = ['-created_at', 'created_at', 'expire_at', '-expire_at', 'used_traffic', '-used_traffic'] as const
+export const catalogSorts = ['-created_at', 'created_at', 'expire_at', '-expire_at', 'used_traffic', '-used_traffic', '-last_traffic_at', 'last_traffic_at'] as const
 export const catalogPageSize = 30
 export const catalogGroupLimit = 100
 

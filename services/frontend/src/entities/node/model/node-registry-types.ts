@@ -48,6 +48,10 @@ type NodeTelemetry = NodeWssObservation & {
   status: string
   /** Panel receipt, if independently recorded. Not a device sampling time. */
   machine_metrics_received_at?: string | null
+  cpu_percent?: number | null
+  load_1?: number | null
+  disk_total_bytes?: number | null
+  disk_free_bytes?: number | null
   cpu_logical_count: number | null
   memory_total_bytes: number | null
   memory_available_bytes: number | null
@@ -57,7 +61,7 @@ type NodeTelemetry = NodeWssObservation & {
 }
 export type NodeTelemetrySummary = {
   billing_authoritative: false
-  traffic_kind: 'cumulative_xray_stats_not_bandwidth_speed'
+  traffic_kind: 'cumulative_core_traffic'
   nodes: NodeTelemetry[]
   registered_nodes: number
   fresh_wss_nodes: number

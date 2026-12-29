@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.crud.hwid import get_subscription_hwid_by_value, register_subscription_hwid
@@ -23,18 +23,16 @@ from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.public_batch import SqlPublicBatch
 from app.subscription.application.bulk_status import toggle_accounts
 from app.subscription.domain.status_changes import CorePolicyRequired
+from tests.database import isolated_engine
 from tests.support.owner_webhooks import webhook_owner
 
 
 @pytest_asyncio.fixture
 async def registry(tmp_path):
-    engine = create_async_engine(
-        f"sqlite+aiosqlite:///{(tmp_path / 'registry.db').as_posix()}", connect_args={"timeout": 5}
-    )
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
     uuid = uuid4()
     async with engine.begin() as conn:
-        await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         await conn.run_sync(Base.metadata.create_all)
     async with sessions() as db:
         db.add(Subscription(uuid=uuid))
@@ -167,7 +165,7 @@ async def test_postgres_duplicate_unlimited_hwid_dispatches_once(postgres_regist
 
 
 @pytest.mark.asyncio
-async def test_public_bulk_preflight_and_status_write_use_the_same_sqlite_transaction(registry):
+async def test_public_bulk_preflight_and_status_write_use_the_same_timescale_transaction(registry):
     sessions, uuid = registry
     async with sessions() as db:
         adapter = SqlPublicBatch(

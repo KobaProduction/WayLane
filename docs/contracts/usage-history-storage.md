@@ -1,80 +1,27 @@
-# Usage-history storage boundary (#34)
+# Traffic history and subscription activity
 
-**Decision:** keep current storage and behaviour for this refactor. Prepare an
-additive, independently backed-up usage store as a separate project. The
-first storage candidate is PostgreSQL with time-based partitions in a separate
-database; compare plain partitioning with TimescaleDB on the same disposable
-data before adding an extension or a second database engine. Don't put panel
-accounts, entitlements, link secrets, or live limits in that analytics store.
+WayLane keeps application records and usage in one TimescaleDB database on PostgreSQL 17.
+Use the same image in development, CI and deployments. The Backend uses asyncpg.
+The three hourly tables partition on bucket_start with seven-day chunks.
+The extension must be available to the migration role before upgrading.
+Keep the direct migration connection separate from PgBouncer transaction pooling.
 
-## Why this differs from upstream
+- node_agent_xray_usage_hours stores per-node subscription observations.
+- node_agent_blazecore_usage_hours stores accepted proxy traffic.
+- node_agent_blazecore_peer_hours retains the peer, device, configuration and inbound labels.
 
-[PasarGuard #582](https://github.com/PasarGuard/panel/issues/582) defines richer
-statistics. Its [retention work](https://github.com/PasarGuard/panel/pull/801)
-and [coarser historical buckets](https://github.com/PasarGuard/panel/pull/1134)
-are useful precedents for explicit policy and rollups, not evidence that
-WayLane needs to alter access settings, lose existing facts, or install a
-different database now. PasarGuard's notification queue and WayLane's
-device-event receipt ledger are also different workloads; don't copy
-message-discard behaviour into either usage storage or the receipt ledger.
+The migration converts existing tables in place and retains their primary keys and indexes.
+Provision a backup and a maintenance window for conversion of an existing cluster.
+Downgrade copies the measurements back into ordinary tables and leaves the extension installed.
+No automatic retention or data deletion is enabled.
 
-## Current separation (intentional)
+Accounting runs for every verified eligible report. A positive charge updates the
+subscription total and its most recent traffic timestamp in the transaction that
+updates the cursor. Subscription downloads, zero deltas and duplicate reports do
+not advance it. The timestamp is the panel observation time. Calendar boundaries
+and display use the selected local timezone.
 
-- **Resource health:** the SQL registration row `node_agent_registrations`
-  keeps only the latest `machine_metrics` JSON report for that Node. The
-  report's receipt time and the separate heartbeat timestamp are not a
-  series. The inherited `node_stats` model has no active WayLane collector
-  or explorer; we do not claim historical rows are absent or remove them.
-  Do not persist a CPU/RAM time series.
-- **Measured traffic:** legacy `node_usages` has direction for a Node and
-  `node_subscription_usages` provides total use only; don't invent a split
-  from that archive. The current Xray path stores UTC-hour directional
-  facts in `node_agent_xray_usage_hours` by Node/subscription/bucket and
-  reads separate counters from `node_agent_xray_usage_cursors`. BlazeCore
-  epoch diagnostics stay separate. Confirmed directional deltas are stored
-  in `node_agent_blazecore_usage_hours` under the same UTC boundaries.
-  Ranking combines both sources without estimating missing periods.
-  Scoped cumulative baselines live in `node_agent_blazecore_scope_cursors` and
-  are invalidated when the accounting switch changes. #34 concerns measured history only.
-- **Control events:** `node_agent_events` is sanitized metadata in the
-  same application DB. The existing writer keeps the newest 1,000 per
-  Node; the authorized interface reads at most 500, not the whole stored
-  history or raw core output. Optional OTLP is a different sink. This
-  refactor does not add a log archive or change its retention.
-
-PasarGuard [stable node statistics collection](https://github.com/PasarGuard/panel/blob/2b75db15/app/jobs/node_stats.py)
-optionally writes PostgreSQL resource samples, independently of live
-statistics and [optional retention](https://github.com/PasarGuard/panel/blob/2b75db15/app/jobs/cleanup_retention.py).
-Its [Node logs route](https://github.com/PasarGuard/panel/blob/2b75db15/app/routers/node.py#L340-L348)
-streams live events, not a raw SQL archive. These are comparison points, not
-features to copy into WayLane's separate traffic history scope.
-## Contract for a future implementation
-
-1. Keep append/entitlement accounting authoritative in the panel. Export a
-   bounded, retryable, stable-ID usage fact to the analytics store after
-   business commit; deduplicate on that ID. A failed analytics export must
-   not grant access or falsify quota. Each source and unit is separately
-   identified; never infer BlazeCore or historical CPU/RAM from Xray traffic.
-2. Model UTC bucket, observed interval, canonical opaque subscription/node
-   identifiers, direction and byte counts. Preserve the final observed
-   identity/labels necessary for an authorized report, not any credential.
-   A deleted registration must not delete all retained facts via a live
-   foreign-key cascade. Treat absence as unknown, not zero. Before choosing
-   anonymisation and raw/aggregate retention periods, agree on who may see
-   a removed subscription or node and for how long.
-3. Rehearse on independent synthetic data and backups: compare event/query
-   throughput, disk growth, window boundaries and restore time at realistic
-   cardinality. Include replay after restart, duplicate/late events, two
-   owners with identical labels, read-after-delete behaviour, and a restored
-   analytics DB catching up from a durable cursor. Demonstrate that restoring
-   analytics cannot restore or change subscriptions or live Node state.
-4. Only after a separate rollout decision, add mirrored exports and compare
-   read results through phased rollout. Keep existing reads until parity and
-   recovery have both been proven. Switch back to the existing reader without
-   changing accounts if the analytics store is unavailable. Backfill only
-   verified records whose retention allows it; no claim to recover facts
-   already removed by a cascade.
-
-No migration, exporter, backfill, purge or environment change is part of this
-decision. The first proposed future action is a disposable benchmark and
-backup/restore rehearsal, not a cutover.
+Existing installations with a disabled switch start with a new counter baseline.
+For a peer report with gaps, that baseline waits for the next complete snapshot.
+Node health remains a current snapshot. Live logs and device-event receipts
+have independent storage and retention rules.

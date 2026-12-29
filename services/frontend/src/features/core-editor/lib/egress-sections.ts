@@ -50,10 +50,17 @@ export function inlineSection(group: NativeGroup): EgressSection {
   return 'outbounds'
 }
 
+// Both the managed BlazeCore seed and the Xray projection own this reserved exit.
+export const managedDirect: NativeGroup = {
+  name: 'direct', strategy: 'direct', protocols: ['direct'], default: null,
+  paths: [], members: [], editable_policy: false,
+}
+
 // Named groups appear in both inventories. Only the path editor understands their references.
 export function egressRows(graph: NativeRoutingGraph, section: EgressSection) {
   const named = new Set(graph.paths?.filter(path => path.section === 'groups').map(path => path.name))
-  return graph.groups.filter(group => !named.has(group.name) && inlineSection(group) === section)
+  const rows = graph.groups.filter(group => !named.has(group.name) && inlineSection(group) === section)
+  return section === 'outbounds' && !rows.some(row => row.name === managedDirect.name) ? [...rows, managedDirect] : rows
 }
 
 export function routingTargets(graph: NativeRoutingGraph): NativeRoutingGraph {

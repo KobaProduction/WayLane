@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.blazecore_control.domain.release import (
@@ -44,6 +44,7 @@ from app.db.models import (
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import update_blazecore_native_editor
 from app.routers.saved_core_configs import ConfirmedApply, assign_blazecore_config
+from tests.database import isolated_engine
 
 LEGACY = [
     BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
@@ -59,7 +60,7 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'swap.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

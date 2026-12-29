@@ -1,3 +1,5 @@
+import { localInput, localMidnight, setReportZone } from './report-time'
+
 export interface ArchiveDatasetRequest {
   range: URLSearchParams
   span: string
@@ -12,16 +14,16 @@ export interface ArchiveDatasetRequest {
 
 export const DAY_MS = 86400000
 
-function utcDate(value: string) {
+function localDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return Number.NaN
-  const time = Date.parse(value + 'T00:00:00.000Z')
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : Number.NaN
+  const time = Date.parse(value + 'T00:00:00')
+  return Number.isFinite(time) && localInput(time).slice(0, 10) === value ? time : Number.NaN
 }
 
 export function analyticsRange(span: string, from: string, to: string, now = Date.now()) {
   if (span === 'all') return new URLSearchParams()
-  const end = span === 'custom' ? utcDate(to) + DAY_MS : now
-  const start = span === 'custom' ? utcDate(from) : end - Number(span) * DAY_MS
+  const end = span === 'custom' ? localMidnight(localDate(to), 1) : now
+  const start = span === 'custom' ? localDate(from) : end - Number(span) * DAY_MS
   const valid = Number.isFinite(start + end) && end > start && end - start <= 366 * DAY_MS && end <= now + DAY_MS
   if (!valid) return null
   return new URLSearchParams({ start: new Date(start).toISOString(), end: new Date(end).toISOString() })
@@ -45,6 +47,7 @@ function setExclusionFilters(query: URLSearchParams, { excludedNodeKey, excluded
 export function boundedHistoryRange(query: URLSearchParams, span: string, period: ArchiveDatasetRequest['period']) {
   if (span === 'all') return null
   query.set('period', period)
+  setReportZone(query)
   return query
 }
 

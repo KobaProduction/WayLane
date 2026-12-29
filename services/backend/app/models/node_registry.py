@@ -22,6 +22,7 @@ class NodeRegistrationView(BaseModel):
     reported_ipv6: str | None
     capabilities: list[str]
     machine_metrics: dict[str, Any] | None
+    machine_metrics_received_at: datetime | None = None
     connection_mode: Literal["classic", "discovery"]
 
 

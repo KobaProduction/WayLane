@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import CoreConfig, CoreType
@@ -21,6 +21,7 @@ from app.routers.node_registry import (
     sync_editor_routing,
 )
 from app.routers.node_xray_resources import replace_routing
+from tests.database import isolated_engine
 
 
 def qa_config():
@@ -44,7 +45,7 @@ def test_routing_replacement_preserves_all_other_editor_fields():
 
 def test_saved_routing_editor_reaches_private_agent_desired_state(tmp_path):
     async def run():
-        engine=create_async_engine("sqlite+aiosqlite:///"+str(tmp_path/"qa.db"))
+        engine=isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions=async_sessionmaker(engine,expire_on_commit=False)
@@ -88,7 +89,7 @@ def test_tls_preset_in_configuration_keeps_key_out_of_admin_api(tmp_path, monkey
     from app.tls_material.adapters.vault import encrypt_private_key
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def run():
-        engine=create_async_engine("sqlite+aiosqlite:///"+str(tmp_path/"qa-tls.db"))
+        engine=isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions=async_sessionmaker(engine,expire_on_commit=False)

@@ -14,7 +14,6 @@ from sqlalchemy import Select, case, func, select
 from sqlalchemy.orm import selectinload, with_expression
 
 from app.db import AsyncSession, get_db
-from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.admin import directory_username
 from app.db.crud.subscription import subscription_hwid_count_subquery
 from app.db.crud.wireguard import ensure_wireguard_subnet_pools
@@ -29,6 +28,7 @@ from app.models.stats import (
     SubscriptionUsageStatsList,
 )
 from app.models.subscription_models import (
+    DeviceTunnelTraffic,
     SubscriptionCreate as InternalSubscriptionCreate,
     SubscriptionModify,
     SubscriptionsUsageBreakdownQuery,
@@ -86,9 +86,12 @@ from app.subscription.domain.policy import PolicyRejected, PolicyRejection, Poli
 from app.subscription.public_url import issue_public_subscription_url
 
 from .authentication import get_current, require_permission
+from .dependencies.subscription_owner import can_browse_owners, catalog_owner
 from .dependencies.subscription_queries import get_subscriptions_usage_breakdown_query, get_subscriptions_usage_query
+from .subscription_traffic_http import router as traffic_router
 
 router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
+router.include_router(traffic_router)
 
 
 class SubscriptionSummary(BaseModel):
@@ -185,6 +188,7 @@ class SubscriptionPolicyChange(BaseModel):
 
 
 class SubscriptionDevice(BaseModel):
+    tunnel_traffic: DeviceTunnelTraffic | None = None
     wireguard_addresses: list[str] = Field(default_factory=list)
     wireguard_public_key: str | None = None
     hwid: str
@@ -357,7 +361,6 @@ async def create_subscription(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "create")),
 ):
-    await begin_immediate_if_sqlite(db)
     await _require_active_groups(db, admin, body.group_ids)
     # The same UUID identifies the subscription in storage, API and node account payloads.
     operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
@@ -444,20 +447,8 @@ def _catalog_groups(admin: AdminDetails, groups: list[int] | None) -> tuple[int,
     return tuple(groups if allowed is None else allowed)
 
 
-def _can_browse_owners(admin: AdminDetails) -> bool:
-    return is_scope_all(admin, "subscriptions", "read") and is_scope_all(admin, "admins", "read")
-
-
-def _catalog_owner(admin: AdminDetails, owner_id: int | None) -> int | None:
-    if owner_id is None or owner_id == admin.id:
-        return owner_id
-    if not _can_browse_owners(admin):
-        raise HTTPException(403, "Administrator subscription preview is outside the read scope")
-    return owner_id
-
-
 def _catalog_identity(actor: AdminDetails, account: Admin | None) -> AdminSimple | None:
-    if account is None or not _can_browse_owners(actor):
+    if account is None or not can_browse_owners(actor):
         return None
     if not actor.is_owner and (account.role is None or account.role.is_owner):
         return None
@@ -478,7 +469,7 @@ async def list_subscriptions(
 ):
     filters = CatalogFilter(
         uuid_search, _catalog_groups(admin, group_ids), technical_status.value if technical_status else None, sort,
-        owner_id=_catalog_owner(admin, owner_id),
+        owner_id=catalog_owner(admin, owner_id),
     )
     name = None
     if owner_id is not None:
@@ -610,7 +601,6 @@ async def edit_standalone_subscription(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
 ):
-    await begin_immediate_if_sqlite(db)
     if body.group_ids is not None:
         await ensure_wireguard_subnet_pools(db, subscription_uuid)
     row = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True, require_read_scope=True)

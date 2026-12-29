@@ -1,4 +1,5 @@
 import { useQueries } from '@tanstack/react-query'
+import { compactIdentifier } from '@/shared/lib/compact-identifier'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { assignmentCheck } from '@/entities/core-config'
@@ -28,8 +29,8 @@ export function SavedRemovalStatus({ guard }: { guard: RemovalGuard }) {
     <p>{t('nodes.infrastructure.' + labels[guard.state])}</p>
     {guard.state === 'assigned' && <>
       <ul className="list-inside list-disc">{guard.nodes.map(node => <li key={node.node_uuid}>
-        <Link className="break-all text-primary underline" to={'/nodes/registry/' + encodeURIComponent(node.node_uuid)}>
-          {node.display_name || node.node_uuid}
+        <Link title={node.node_uuid} className="break-all text-primary underline" to={'/nodes/registry/' + encodeURIComponent(node.node_uuid)}>
+          {node.display_name || compactIdentifier(node.node_uuid)}
         </Link>
       </li>)}</ul>
     </>}

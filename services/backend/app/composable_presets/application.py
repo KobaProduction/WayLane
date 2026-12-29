@@ -28,7 +28,6 @@ class PresetAdmin:
         return await self.store.after_write(block_id)
 
     async def replace(self, block_id: str, revision: int, draft: BlockDraft) -> dict:
-        await self.store.lock()
         old = await self.store.get(block_id, lock=True)
         if old is None:
             raise PresetConflict("Saved block does not exist")
@@ -57,7 +56,6 @@ class PresetAdmin:
                 "runtime_state": "not_queued", "requires_node_apply": True}
 
     async def remove(self, block_id: str, revision: int) -> None:
-        await self.store.lock()
         if await self.store.get(block_id, lock=True) is None:
             raise PresetConflict("Saved block does not exist")
         if (await self.impact(kind="block", identifier=block_id))["count"]:
@@ -67,7 +65,6 @@ class PresetAdmin:
 
     async def ensure_tls_pair(self, preset_id: str) -> dict:
         _require_tls_id(preset_id)
-        await self.store.lock()
         resource = await self.store.tls_name(preset_id)
         if resource is None:
             raise PresetConflict("Referenced TLS certificate does not exist")

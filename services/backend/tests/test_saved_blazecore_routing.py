@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, decode_native_entries
 from app.core_configs_catalog.adapters import editor as application, repository
@@ -17,6 +17,7 @@ from app.db.base import Base
 from app.db.models import blazecore_saved_configs, node_agent_blazecore_profiles
 from app.routers.saved_core_configs import NativeRouteLinkInput, list_blazecore_routing_links
 from app.tls_material.adapters.vault import encrypt_private_key
+from tests.database import isolated_engine
 
 
 def native_route_fixture() -> list[dict]:
@@ -96,7 +97,7 @@ def test_native_relink_rejects_missing_groups_ambiguous_routes_and_invalid_shape
         with pytest.raises(ValueError):
             linked_native_route(entries, "wg-inbound", mode, name)
     for inbound in ("complex-rule", "not-a-listener", "reality-egress"):
-        with pytest.raises(ValueError, match="editable single allow rule"):
+        with pytest.raises(ValueError, match="editable fallback"):
             linked_native_route(entries, inbound, "group", "reality-egress")
     for invalid in [
         {"expected_revision": "1", "mode": "group", "group_name": "reality-egress"},
@@ -111,7 +112,7 @@ def test_saved_route_link_is_cas_encrypted_and_never_touches_node(tmp_path, monk
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'routes.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

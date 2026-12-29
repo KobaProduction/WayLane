@@ -16,6 +16,7 @@ from app.core_configs_catalog.domain.wireguard import editable_wg_listener
 from app.core_wireguard_deployment.domain import (
     PEER_CAPABILITY,
     PEER_REPORT_TTL,
+    PEER_USAGE,
     interface_networks,
     static_peer_routes,
 )
@@ -29,7 +30,7 @@ from app.db.models import (
 
 PEER_CAPABILITIES = frozenset({
     BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_PROFILE_CAPABILITY,
-    BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, BLAZE_ACCESS_CAPABILITY, PEER_CAPABILITY,
+    BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, BLAZE_ACCESS_CAPABILITY, PEER_CAPABILITY, PEER_USAGE,
 })
 
 
@@ -100,6 +101,7 @@ def _ready(row, now: float) -> bool:
         and evidence.get("generation") == row.generation and evidence.get("epoch") == row.epoch
         and evidence.get("runtime_generation") == row.native_generation
         and now - min(heartbeat.timestamp(), evidence.get("at", 0)) <= PEER_REPORT_TTL
+        and evidence.get("peer_traffic_ready") is True
         and PEER_CAPABILITIES.issubset(row.capabilities or ()) and valid_managed_config(row.image, row.config)
     )
 

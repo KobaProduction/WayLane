@@ -77,11 +77,8 @@ Backend CI keeps the existing required regression modules and discovers every
 test module added or changed since the audited backend base. The discovery
 reference, original required set and fingerprints of untouched optional tests
 are in `tests/ci-test-plan.json`; a new or edited test needs no workflow entry,
-and the reference commit need not be present in a shallow checkout. The SQLite job shards the required offline
-suite by file. The PostgreSQL 17 job requires the `postgres` marker and a
-disposable loopback database, creating and disposing a distinct schema for
-each test. It checks real transaction ordering separately from SQLite or
-fake-port coverage; it never uses the application's database settings.
+and the reference commit need not be present in a shallow checkout. The required tests run in four shards against disposable TimescaleDB instances.
+The postgres job exercises separate sessions and real transaction locking.
 
 ```sh
 uv run --frozen --group dev python scripts/run_backend_tests.py --list
@@ -89,8 +86,7 @@ uv run --frozen --group dev python scripts/run_backend_tests.py
 uv run --frozen --group dev python scripts/check_ruff_regressions.py
 ```
 
-Set `TEST_FROM=local` and the same disposable SQLite URL in `DATABASE_URL`
-and `SQLALCHEMY_DATABASE_URL` for local runs. Older untouched modules outside
+Run targeted tests with `python ../../scripts/local-dev/timescaledb.py test -q tests/test_timescale_history.py`. Older untouched modules outside
 the original required set remain available for explicit compatibility audits
 via `run_backend_tests.py --all`. The external network probes and optional
 protobuf compiler case retain their explicit prerequisites; the default CI

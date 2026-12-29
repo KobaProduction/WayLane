@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_native_gate.adapters.document import validate_native_entries
 from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
@@ -23,10 +23,12 @@ from app.routers.saved_core_configs import (
     EditorDocumentInput,
 )
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def listener(name: str, port: int) -> dict:
-    return local_proxy_entry(name, "socks", port, "test-user", "synthetic-password")
+    entry = local_proxy_entry(name, "socks", port, "test-user", "synthetic-password")
+    return linked_native_route([entry], name, "direct", None)[0]
 
 
 def test_anti_dpi_manual_profile_is_native_global_plus_named_direct_outbound():
@@ -225,7 +227,7 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anti-dpi.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -426,7 +428,7 @@ def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_
         }])
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anti-dpi-document.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

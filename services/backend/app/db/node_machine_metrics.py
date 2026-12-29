@@ -25,3 +25,8 @@ def read_machine_metrics(value: object) -> tuple[dict[str, Any] | None, datetime
         return None, None
     metrics = dict(value)
     return metrics, _receipt_time(metrics.pop(_RECEIPT_KEY, None))
+
+
+def registration_observation(row):
+    metrics, received_at = read_machine_metrics(row["machine_metrics"])
+    return dict(row, machine_metrics=metrics, machine_metrics_received_at=received_at)

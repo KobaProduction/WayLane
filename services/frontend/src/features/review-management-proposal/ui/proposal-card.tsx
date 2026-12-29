@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { expandedCoreLabel } from './review-labels'
 import { Button } from '@/shared/ui/button'
+import { compactIdentifier } from '@/shared/lib/compact-identifier'
 import type { Proposal } from '@/entities/management-proposal'
 import { useProposalDecision } from '../model/use-proposal-decision'
 
@@ -19,7 +20,7 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
   const canDecide = current.state === 'pending' && status === 'idle'
   return <article aria-label={t('managementReview.proposal', { id: current.proposal_id })} className="space-y-2 rounded border p-3">
     <h2 className="font-semibold">{t('managementReview.grace')}</h2>
-    <p className="break-all text-sm">{t('managementReview.config', { id: current.config_id, revision: current.expected_revision })}</p>
+    <p className="break-all text-sm" title={current.config_id}>{t('managementReview.config', { id: compactIdentifier(current.config_id), revision: current.expected_revision })}</p>
     <p className="text-sm">{expandedCoreLabel(t, i18n.language, current.current)} → {expandedCoreLabel(t, i18n.language, current.proposed)}</p>
     <details className="text-xs"><summary>{t('managementReview.ids')}</summary>
       <p className="break-all">{t('managementReview.agent', { id: current.actor_tag })}</p><p className="break-all">{t('managementReview.fingerprint', { value: current.review_fingerprint })}</p>

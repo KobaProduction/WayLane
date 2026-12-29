@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 from google.protobuf.json_format import MessageToDict
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base, get_db
 from app.db.models import CoreConfig, CoreType, node_agent_operations, node_agent_registrations, node_agent_xray_desired
@@ -19,6 +19,7 @@ from app.node_binary_transport import adapters as control
 from app.routers.authentication import get_current
 from app.routers.core import router as core_router
 from app.routers.node_registry import node_registry_router
+from tests.database import isolated_engine
 
 PERMISSIONS = {"nodes": {"read": True, "update_core": True}, "cores": {"read": True}}
 CAPABILITIES = ["xray.protobuf.binary"]
@@ -142,7 +143,7 @@ async def _check_delivery(sessions, monkeypatch, node, sibling, secret):
 ])
 def test_targeted_apply_fences_one_real_queued_wss_deploy(tmp_path, monkeypatch, blocking):
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'assigned.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         try:
             async with engine.begin() as conn:
@@ -156,7 +157,10 @@ def test_targeted_apply_fences_one_real_queued_wss_deploy(tmp_path, monkeypatch,
                 if denied not in {"anonymous", "nodes.read", "cores.read"}:
                     assert listed.status_code == 200
                     rows = {row["node_uuid"]: row for row in listed.json()["assignments"]}
-                    assert rows[sibling]["apply_available"] is True
+                    assert rows[sibling] == {
+                        "node_uuid": sibling, "display_name": f"Fixture {sibling}", "registration_status": "approved",
+                        "runtime_status": "running", "generation": 4, "applied_generation": 4, "apply_available": True,
+                    }
                     if blocking != "unassigned":
                         available = blocking in {None, "stale-generation", "stale-revision", "nodes.update_core"}
                         assert rows[node]["apply_available"] is available

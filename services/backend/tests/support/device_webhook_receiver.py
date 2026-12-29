@@ -10,10 +10,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 
 MAX_BODY_BYTES = 65536

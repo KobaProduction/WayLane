@@ -7,7 +7,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import modern_entries
@@ -18,6 +18,7 @@ from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
 from app.routers.saved_core_configs import router
 from app.tls_material.adapters.vault import encrypt_private_key
+from tests.database import isolated_engine
 from tests.node_registry_fixture import node_http
 
 
@@ -78,7 +79,7 @@ def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'modern-draft.db').as_posix()}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         app = FastAPI()
         app.include_router(router)

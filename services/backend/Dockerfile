@@ -34,6 +34,7 @@ ENV PATH="/code/.venv/bin:$PATH"
 # without replacing Python's process-wide SSLContext.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    tzdata \
     curl \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*

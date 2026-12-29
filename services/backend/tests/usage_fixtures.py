@@ -1,8 +1,6 @@
 """Independent subscription reset test database, without retired Node RPC."""
 from __future__ import annotations
 
-import os
-
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -10,14 +8,12 @@ from sqlalchemy.pool import NullPool
 from app.admin_access.adapters import role_reconciliation as admin_sync
 from app.db.base import Base
 from app.db.models import AdminRole
-from config import database_settings
+from tests.database import isolated_url
 
 
 @pytest.fixture
 async def session_factory(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    database_url = (f"sqlite+aiosqlite:///{tmp_path / 'subscription-reset.db'}"
-                    if os.getenv("TEST_FROM", "local").lower() == "local"
-                    else database_settings.url)
+    database_url = isolated_url()
     engine = create_async_engine(database_url, poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)

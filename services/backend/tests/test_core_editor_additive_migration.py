@@ -9,6 +9,8 @@ from alembic.runtime.migration import MigrationContext
 from cryptography.fernet import Fernet
 from sqlalchemy import MetaData, Table, create_engine, inspect, select
 
+from tests.database import isolated_url
+
 MAIN_HEAD = "2ec2b4683d91"
 EDITOR_BASE = "c8d762aa9031"
 HEAD = "b84d1e6ac209"
@@ -70,10 +72,7 @@ def _snapshot(conn, names):
 
 def test_upgrade_from_real_main_and_editor_schemas_does_not_rewrite_protected_data():
     config = Config("alembic.ini")
-    # Ignore all process/deployment DB configuration. The connection is in-memory
-    # and explicitly injected into Alembic; the genuine migration chain builds it.
-    config.set_main_option("sqlalchemy.url", "sqlite://")
-    with create_engine("sqlite://").connect() as conn:
+    with create_engine(isolated_url(sync=True)).connect() as conn:
         config.attributes["connection"] = conn
         command.upgrade(config, MAIN_HEAD)
         assert MigrationContext.configure(conn).get_current_heads() == (MAIN_HEAD,)

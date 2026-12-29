@@ -1,10 +1,13 @@
 """Initialize a private WayLane local-development database and owner.
 
 Never provision owners or test nodes against a remote database.
-The bootstrap only accepts its dedicated .runtime/local-dev/waylane-local.sqlite3.
+The bootstrap only accepts the private local TimescaleDB instance.
 """
 
 import asyncio
+from importlib import import_module
+
+from timescaledb import local_dsn, owner_credentials
 import json
 import os
 import secrets
@@ -16,13 +19,12 @@ from sqlalchemy import func, insert, select
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / ".runtime/local-dev"
-DATABASE = RUNTIME / "waylane-local.sqlite3"
-CREDENTIALS = RUNTIME / "owner-credentials.json"
-EXPECTED_DSN = f"sqlite+aiosqlite:///{DATABASE}"
+DATABASE = RUNTIME / "timescaledb"
+CREDENTIALS = owner_credentials(RUNTIME)
 
 if os.environ.get("WAYLANE_LOCAL_DEV_BOOTSTRAP") != "yes":
     raise SystemExit("WayLane local database bootstrap must be explicitly enabled")
-if os.environ.get("SQLALCHEMY_DATABASE_URL") != EXPECTED_DSN:
+if os.environ.get("SQLALCHEMY_DATABASE_URL") != local_dsn():
     raise SystemExit("Refusing nonlocal WayLane database URL")
 if (RUNTIME.parent.is_symlink() or RUNTIME.is_symlink()
         or DATABASE.is_symlink() or CREDENTIALS.is_symlink()):
@@ -30,6 +32,7 @@ if (RUNTIME.parent.is_symlink() or RUNTIME.is_symlink()
 
 from app.db.base import Base, SessionLocal, engine
 from app.db.models import (
+    CoreConfig,
     JWT,
     Admin,
     AdminRole,
@@ -39,7 +42,7 @@ from app.db.models import (
     node_agent_events,
     node_agent_registrations,
 )
-from app.models.admin import hash_password
+from app.models.admin import hash_password, verify_password
 from app.models.settings import Subscription as SubscriptionSettings
 
 
@@ -54,16 +57,43 @@ def seed_subscription_settings(db) -> dict:
     return SubscriptionSettings.model_validate(subscription).model_dump(mode="json")
 
 
+def write_credentials(username: str, password: str) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(CREDENTIALS, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        json.dump({"username": username, "password": password}, output)
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+
+
+async def retain_owner(db) -> None:
+    if CREDENTIALS.is_file():
+        return
+    previous = RUNTIME / "owner-credentials.json"
+    if previous.is_file() and not previous.is_symlink():
+        payload = json.loads(previous.read_text(encoding="utf-8"))
+        username = "waylane_local_admin"
+        digest = await db.scalar(select(Admin.hashed_password).where(Admin.username == username))
+        password = payload.get("password")
+        if (digest and payload.get("username") == username and isinstance(password, str)
+                and await verify_password(password, digest)):
+            write_credentials(username, password)
+            return
+    raise SystemExit("Existing isolated admin has no matching credential file; refusing to replace credentials")
+
+
 async def main() -> None:
     RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(RUNTIME, 0o700)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        migration = import_module("app.db.migrations.versions.a61d4203e9bc_timescale_history")
+        await connection.run_sync(migration.enable_history)
 
     async with SessionLocal() as db:
         if await db.scalar(select(func.count()).select_from(Admin)):
-            if not CREDENTIALS.is_file():
-                raise SystemExit("Existing isolated admin has no credential file; refusing to replace credentials")
+            await retain_owner(db)
             print("Existing local development database and owner retained")
             return
 
@@ -77,6 +107,7 @@ async def main() -> None:
         db.add(Admin(username=username, hashed_password=await hash_password(password), role_id=role.id))
         db.add(JWT(secret_key=secrets.token_hex(32)))
         db.add(System())
+        db.add(CoreConfig(name="default", config={"inbounds": []}))
         subscription = seed_subscription_settings(db)
         db.add(Settings(
             webhook={"enable": False, "webhooks": [], "days_left": [], "usage_percent": [], "timeout": 30, "recurrent": 3},
@@ -119,13 +150,7 @@ async def main() -> None:
                         generation=generation,
                     ))
 
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(CREDENTIALS, flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump({"username": username, "password": password}, output)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
+        write_credentials(username, password)
         await db.commit()
         print("WayLane local database initialized: owner, two example nodes and six events")
 

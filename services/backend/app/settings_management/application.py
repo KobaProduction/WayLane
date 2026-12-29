@@ -8,7 +8,7 @@ from .domain import (
     settings_with_subscription_variables,
     validate_general_patch,
 )
-from .ports import AccountingOptInStore, GeneralSettingsReader, SettingsRepository, SettingsUpdateEffects
+from .ports import GeneralSettingsReader, SettingsRepository, SettingsUpdateEffects
 
 logger = logging.getLogger(__name__)
 
@@ -32,18 +32,6 @@ async def write_general_settings(
         logger.warning("Settings saved; refresh unconfirmed (%s)", type(error).__name__)
         return SettingsWriteResult(saved, False)
     return SettingsWriteResult(saved, True)
-
-
-async def set_accounting_opt_in(enabled: bool, store: AccountingOptInStore) -> bool | None:
-    current = await store.lock_enabled()
-    if current is None:
-        return None
-    if current != enabled:
-        # Either transition invalidates the previously observed baseline.
-        await store.clear_runtime_baselines()
-    store.stage_enabled(enabled)
-    await store.commit()
-    return enabled
 
 
 async def read_general_settings(reader: GeneralSettingsReader) -> dict[str, Any]:

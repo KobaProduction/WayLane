@@ -9,9 +9,11 @@ from app.blazecore_usage.domain import SampleDecision, UsageSample
 
 
 class UsageStore(Protocol):
-    async def lock_report(self, subjects: tuple[UUID, ...]) -> tuple[bool, bool]:
-        """Return (billing enabled, reporting Node/generation still active)."""
+    async def lock_report(self, subjects: tuple[UUID, ...]) -> bool:
+        """Return whether the Node and generation are still active."""
         ...
+
+    async def account_peers(self, now: datetime) -> None: ...
 
     async def lock_cursors(self) -> dict[UUID, Mapping[str, Any]]: ...
 
@@ -26,3 +28,9 @@ class UsageStore(Protocol):
     async def request_reconcile(self) -> None: ...
 
     async def commit(self) -> None: ...
+
+
+class ScopedUsageStore(UsageStore, Protocol):
+    async def verified_scopes(self, report, now: datetime) -> list: ...
+
+    async def account_scopes(self, verified: list, now: datetime) -> None: ...

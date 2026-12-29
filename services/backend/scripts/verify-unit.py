@@ -16,7 +16,7 @@ COLLECTION = {
     "tests/test_awg_control_ports.py": 2,
     "tests/test_blazecore_confirmed_grant.py": 7,
     "tests/test_blazecore_document_compat.py": 3,
-    "tests/test_blazecore_usage_policy.py": 12,
+    "tests/test_blazecore_usage_policy.py": 11,
     "tests/test_checked_apply_ownership.py": 5,
     "tests/test_checked_receipt_main_compat.py": 15,
     "tests/test_composable_preset_domain.py": 8,

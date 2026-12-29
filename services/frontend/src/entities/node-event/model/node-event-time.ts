@@ -1,4 +1,4 @@
-// Node events are persisted as UTC. SQLite returns the same wall time without a zone.
+// Node events are persisted as UTC.
 const naiveUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/
 
 export function nodeEventTimestamp(timestamp: string) {

@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 from ipaddress import ip_network
+from uuid import uuid5
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +30,7 @@ from app.db.models import (
     blazecore_saved_configs as saved,
     wireguard_device_leases as leases,
 )
+from app.db.tunnel_identity import tunnel_device_id
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.settings import hwid_settings
 from app.subscription.domain.device import device_limit, tunnel_device_limit
@@ -59,7 +61,7 @@ def _inventory(blob: str) -> dict[tuple[str, str], _ListenerPool]:
 def _bindings(tags, now):
     device = SubscriptionHWID
     rank = func.dense_rank().over(partition_by=device.subscription_uuid, order_by=device.id)
-    owned = select(leases, device.subscription_uuid, rank.label("slot")).join(
+    owned = select(leases, device.subscription_uuid, device.created_at.label("registered_at"), rank.label("slot")).join(
         device, device.id == leases.c.device_id,
     ).subquery()
     pairs = admitted_subscription_pairs(now).where(ProxyInbound.tag.in_(tags)).distinct().subquery()
@@ -83,10 +85,13 @@ def _authorized(row, policy, zone: _ListenerPool | None) -> bool:
     return peer_host_offset(zone.network, zone.reserved, row.address, zone.routes) is not None
 
 
-def _grant(row, expiry: int) -> dict:
+def _grant(row, expiry: int, config_id: str) -> dict:
     _, public = device_keys(row.key_seed, row.access_nonce)
-    return {"inbound": row.inbound_tag, "public_key": public, "allowed_ips": [],
-            "expires_at": expiry}
+    grant = {"inbound": row.inbound_tag, "public_key": public, "allowed_ips": [], "expires_at": expiry}
+    device = tunnel_device_id(row.subscription_uuid, row.device_id, row.registered_at)
+    grant.update(subject_id=str(row.subscription_uuid), device_id=device.hex,
+                 peer_id=uuid5(device, f"{config_id}:{row.inbound_tag}").hex)
+    return grant
 
 
 async def tunnel_grants(db: AsyncSession, profile, now: datetime) -> list[dict] | None:
@@ -101,12 +106,12 @@ async def tunnel_grants(db: AsyncSession, profile, now: datetime) -> list[dict] 
     tags = {tag for tag, _ in zones}
     rows = await db.stream(_bindings(tags, now))
     try:
-        return await _project_stream(rows, zones, policy, now)
+        return await _project_stream(rows, zones, policy, now, profile["source_config_id"])
     finally:
         await rows.close()
 
 
-async def _project_stream(rows, zones, policy, now):
+async def _project_stream(rows, zones, policy, now, config_id):
     grants = {}
     async for row in rows:
         expiry = lease_expiry(now, row.deadline)
@@ -120,6 +125,6 @@ async def _project_stream(rows, zones, policy, now):
                 # established devices in stable order, never emit a mass revoke.
                 logger.error("WireGuard peer capacity exceeded after profile change (%d)", MAX_PEERS)
                 break
-            grants[key] = _grant(row, expiry)
+            grants[key] = _grant(row, expiry, config_id)
         grants[key]["allowed_ips"].append(row.address)
     return list(grants.values())

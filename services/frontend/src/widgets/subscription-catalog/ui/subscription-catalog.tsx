@@ -15,6 +15,7 @@ import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
 import { Separator } from '@/shared/ui/separator'
 import { Checkbox } from '@/shared/ui/checkbox'
+import { CompactIdentifier } from '@/shared/ui/compact-identifier'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
@@ -69,13 +70,15 @@ function CatalogItemCheck({ model: { t, page, batchPending }, item }: Pick<ItemP
 
 function CatalogItemIdentity({ model: { t }, item, remember }: ItemProps) {
   const { search } = useLocation()
-  return <Link to={{ search: subscriptionDetailSearch(search, item.uuid) }} preventScrollReset
-    state={{ subscriptionDetailFromList: true }} data-subscription-link={item.uuid}
-    onClick={event => remember(event.currentTarget)} aria-haspopup="dialog"
-    aria-label={t('subscriptionOperator.openDetails') + ': ' + item.uuid}
-    className="inline-flex max-w-full items-center rounded-sm text-start text-sm font-medium hover:text-primary underline-offset-2 hover:underline focus-visible:outline-2">
-    <bdi className="min-w-0 break-all whitespace-normal">{item.uuid}</bdi>
-  </Link>
+  return <CompactIdentifier value={item.uuid}>{label => (
+    <Link to={{ search: subscriptionDetailSearch(search, item.uuid) }} preventScrollReset
+      state={{ subscriptionDetailFromList: true }} data-subscription-link={item.uuid}
+      onClick={event => remember(event.currentTarget)} aria-haspopup="dialog"
+      aria-label={t('subscriptionOperator.openDetails') + ': ' + item.uuid}
+      className="inline-flex items-center rounded-sm text-sm font-medium hover:text-primary underline-offset-2 hover:underline focus-visible:outline-2">
+      {label}
+    </Link>
+  )}</CompactIdentifier>
 }
 
 function CatalogNote({ note }: { note: Subscription['note'] }) {
@@ -100,12 +103,13 @@ function SubscriptionCard(props: ItemProps) {
       <SubscriptionStatusBadge item={item} />
     </div>
     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-      <div className="col-span-full"><dt className="sr-only">{t('subscriptionOperator.activity')}</dt><dd><SubscriptionActivity item={item} /></dd></div>
       {item.note && <div className="col-span-full min-w-0">
         <dt className="text-muted-foreground text-xs">{t('subscriptionOperator.noteColumn')}</dt>
         <dd><CatalogNote note={item.note} /></dd>
       </div>}
       {rights.showOwner && <div className="min-w-0"><dt className="text-muted-foreground text-xs">{t('subscriptionActions.owner')}</dt><dd><OwnerLink item={item} /></dd></div>}
+      <div className="col-span-full"><dt className="sr-only">{t('subscriptionOperator.activity')}</dt>
+        <dd><SubscriptionActivity item={item} /></dd></div>
       {item.expire_at && <div><dt className="text-muted-foreground text-xs">{t('subscriptionExpiry')}</dt><dd>{new Date(item.expire_at).toLocaleDateString()}</dd></div>}
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionManageDevices')}</dt><dd><SubscriptionDeviceUsage item={item} /></dd></div>
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionBrowse.traffic')}</dt><dd><SubscriptionTrafficUsage item={item} /></dd></div>
@@ -122,41 +126,41 @@ function SubscriptionTableRow(props: ItemProps) {
   return <TableRow onClick={openFromRow} className="cursor-pointer">
     {rights.canBulk && <TableCell data-selection-cell><CatalogItemCheck {...props} /></TableCell>}
     <TableCell><CatalogItemIdentity {...props} />
-      {rights.showOwner && <div className="mt-1 md:hidden"><OwnerLink item={item} /></div>}
+      {rights.showOwner && <div className="mt-1 @min-[47rem]:hidden"><OwnerLink item={item} /></div>}
     </TableCell>
     <TableCell><CatalogNote note={item.note} /></TableCell>
-    {rights.showOwner && <TableCell className="hidden md:table-cell"><OwnerLink item={item} /></TableCell>}
+    {rights.showOwner && <TableCell className="hidden @min-[47rem]:table-cell"><OwnerLink item={item} /></TableCell>}
     <TableCell><div className="flex flex-col items-start gap-1">
       <SubscriptionStatusBadge item={item} />
       {item.expire_at && <span className="text-muted-foreground text-xs">{new Date(item.expire_at).toLocaleDateString()}</span>}
     </div></TableCell>
-    <TableCell className="hidden text-center tabular-nums md:table-cell"><SubscriptionDeviceUsage item={item} /></TableCell>
+    <TableCell className="text-center whitespace-normal"><SubscriptionActivity item={item} compact /></TableCell>
+    <TableCell className="hidden text-center tabular-nums @2xl:table-cell"><SubscriptionDeviceUsage item={item} /></TableCell>
     <TableCell className="text-center whitespace-normal"><SubscriptionTrafficUsage item={item} /></TableCell>
-    <TableCell className="hidden whitespace-normal md:table-cell"><SubscriptionActivity item={item} /></TableCell>
-    <TableCell className="hidden sm:table-cell"><ChevronRight className="text-muted-foreground size-4 rtl:rotate-180" aria-hidden="true" /></TableCell>
+    <TableCell className="hidden @5xl:table-cell"><ChevronRight className="text-muted-foreground size-4 rtl:rotate-180" aria-hidden="true" /></TableCell>
   </TableRow>
 }
 
 function catalogColumns(showOwner: boolean) {
   return [
-    { label: 'subscriptionUuid', css: showOwner ? 'w-[26%] whitespace-normal md:w-[19%]' : 'w-[26%] whitespace-normal md:w-[25%]' },
-    { label: 'subscriptionOperator.noteColumn', css: 'w-1/5 whitespace-normal md:w-[14%]' },
-    ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden md:table-cell md:w-[10%]' }] : []),
-    { label: 'status', css: 'w-1/4 whitespace-normal md:w-[12%]' },
-    { label: 'subscriptionManageDevices', css: 'hidden whitespace-normal text-center md:table-cell md:w-[9%]' },
-    { label: 'subscriptionBrowse.traffic', css: 'text-center whitespace-normal' },
-    { label: 'subscriptionOperator.activity', css: 'hidden whitespace-normal md:table-cell md:w-[18%]' },
+    { label: 'subscriptionOperator.uuidColumn', css: 'w-23 @min-[34rem]:w-26 @5xl:w-28' },
+    { label: 'subscriptionOperator.noteColumn', css: 'whitespace-normal' },
+    ...(showOwner ? [{ label: 'subscriptionActions.owner', css: 'hidden w-30 @min-[47rem]:table-cell @5xl:w-[16%]' }] : []),
+    { label: 'status', css: 'w-22 whitespace-normal @min-[34rem]:w-23 @5xl:w-[13%]' },
+    { label: 'subscriptionOperator.activity', css: 'w-21 whitespace-normal text-center @min-[34rem]:w-27 @5xl:w-[14%]' },
+    { label: 'subscriptionManageDevices', css: 'hidden w-24 whitespace-normal text-center @2xl:table-cell @5xl:w-27' },
+    { label: 'subscriptionBrowse.traffic', css: 'w-19 text-center whitespace-normal @min-[34rem]:w-27 @5xl:w-[16%]' },
   ]
 }
 
 function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
   const { t, rights, page } = model
   return <div className="overflow-hidden rounded-lg border">
-    <Table className="table-fixed [overflow-wrap:anywhere] max-md:[&_td]:px-1 max-md:[&_th]:px-1" aria-label={t('subscriptions')}>
+    <Table containerClassName="@container" className="table-fixed min-w-[28.5rem] [overflow-wrap:anywhere] @max-[34rem]:[&_th]:text-[13px] @max-5xl:[&_td]:px-1 @max-5xl:[&_th]:px-1" aria-label={t('subscriptions')}>
       <TableHeader><TableRow>
-        {rights.canBulk && <TableHead scope="col" className="w-10"><CatalogPageSelection model={model} /></TableHead>}
+        {rights.canBulk && <TableHead scope="col" className="w-7 @min-[34rem]:w-8 @5xl:w-10"><CatalogPageSelection model={model} /></TableHead>}
         {catalogColumns(rights.showOwner).map(({ label, css }) => <TableHead scope="col" key={label} className={css}>{t(label)}</TableHead>)}
-        <TableHead className="hidden w-9 sm:table-cell" aria-label={t('subscriptionOperator.openDetails')} />
+        <TableHead className="hidden w-9 @5xl:table-cell" aria-label={t('subscriptionOperator.openDetails')} />
       </TableRow></TableHeader>
       <TableBody>{page.list.data?.items.map(item => <SubscriptionTableRow key={item.uuid} {...{ item, model, remember }} />)}</TableBody>
     </Table>

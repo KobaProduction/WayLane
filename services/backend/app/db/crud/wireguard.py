@@ -485,8 +485,7 @@ async def _lock_subnet_rows(db: AsyncSession, keys: Iterable[str]) -> dict[str, 
         .order_by(WireGuardSubnet.network)
         .execution_options(populate_existing=True)
     )
-    if dialect != "sqlite":  # SQLite serializes writes; FOR UPDATE is a no-op there anyway
-        stmt = stmt.with_for_update()
+    stmt = stmt.with_for_update()
     rows = (await db.execute(stmt)).scalars().all()
     return {row.network: row for row in rows}
 

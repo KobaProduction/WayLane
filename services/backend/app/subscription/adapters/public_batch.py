@@ -7,7 +7,6 @@ from fastapi import HTTPException
 from sqlalchemy import Select
 
 from app.db import AsyncSession
-from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import BulkSubscriptionsSelection
@@ -43,7 +42,6 @@ class SqlPublicBatch:
                 and self.db.in_transaction()
             ):
                 await self.db.rollback()
-            await begin_subscription_status_write(self.db)
             query = query.order_by(Subscription.uuid).with_for_update(of=Subscription)
             query = query.execution_options(populate_existing=True)
         rows = (await self.db.execute(query)).scalars().all()

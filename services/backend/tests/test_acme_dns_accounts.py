@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.acme_issuance.adapters import dns as acme_dns
 from app.db import Base
@@ -16,11 +16,12 @@ from app.db.acme import acme_dns_accounts, acme_orders
 from app.routers import acme
 from app.routers.authentication import get_current
 from app.tls_material.adapters.vault import decrypt_private_key
+from tests.database import isolated_engine
 
 
 def test_dns_account_lifecycle_and_permissions(monkeypatch, tmp_path):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'accounts.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
     app.include_router(acme.router)

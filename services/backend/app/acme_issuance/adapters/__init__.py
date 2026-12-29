@@ -28,7 +28,6 @@ from app.acme_issuance.domain import (
     normalize_domains,
 )
 from app.db.acme import acme_dns_accounts, acme_orders
-from app.db.base import begin_immediate_if_sqlite
 from app.db.tls import tls_presets
 from app.tls_material.adapters.pems import validate_certificate_pair
 from app.tls_material.adapters.refresh import certificate_refresh
@@ -162,7 +161,6 @@ class SqlAcmePublisher:
 
     async def lock_order(self, order_id: str) -> LockedOrder | None:
         # Fence publication before changing the shared TLS preset or the order.
-        await begin_immediate_if_sqlite(self.db)
         current = (await self.db.execute(
             select(acme_orders).where(acme_orders.c.id == order_id).with_for_update()
         )).mappings().first()

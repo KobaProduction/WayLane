@@ -10,7 +10,7 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters.document import encode_source
 from app.db.base import Base
@@ -28,11 +28,12 @@ from app.management_mcp.application.inspection import Inspection
 from app.management_mcp.domain.access import AccessDenied, Principal
 from app.management_mcp.domain.inspection import CoreTarget, ResourceUnavailable
 from app.management_mcp.ports.inspection import InspectionStore
+from tests.database import isolated_engine
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
 _FIRST = UUID("833d8bbe-809a-4bd0-8ca0-e6eac9d3ecd2")
 _OTHER = UUID("80b21f95-a8bf-4c63-ab3d-814089ae9d4c")
-_SECRET = "test-secret-must-never-be-returned"
+_SECRET = "test-secret-must-stay-private"
 
 
 def _principal(*grants: str) -> Principal:
@@ -92,7 +93,7 @@ def test_input_has_no_addresses_tokens_or_noncanonical_scope_aliases(model, payl
 @pytest_asyncio.fixture
 async def session(monkeypatch, tmp_path):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'inspection.db'}")
+    engine = isolated_engine()
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

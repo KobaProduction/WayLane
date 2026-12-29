@@ -1,13 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.db import AsyncSession, get_db
-from app.db.crud.settings import (
-    read_blazecore_traffic_accounting,
-    read_traffic_accounting,
-    write_blazecore_traffic_accounting,
-    write_traffic_accounting,
-)
-from app.models.settings import General, SettingsSchema, SettingsUpdate, TrafficAccountingSettings
+from app.models.settings import General, SettingsSchema, SettingsUpdate
 from app.settings_management.adapters import load_general_settings_view, load_settings_view, write_settings_view
 from app.settings_management.domain import (
     WEBHOOK_SECRET_UNCHANGED,
@@ -63,39 +57,3 @@ async def modify_settings(
         raise HTTPException(410, "Use PUT /api/subscription-access for subscription configuration") from exc
     except WebhookSecretUnavailable as exc:
         raise HTTPException(422, "Enter a webhook secret for destinations without an unambiguous saved secret") from exc
-
-
-@router.get("/traffic-accounting", response_model=TrafficAccountingSettings)
-async def get_traffic_accounting(
-    db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "read"))
-):
-    return await read_traffic_accounting(db)
-
-
-@router.put("/traffic-accounting", response_model=TrafficAccountingSettings)
-async def modify_traffic_accounting(
-    settings: TrafficAccountingSettings,
-    db: AsyncSession = Depends(get_db),
-    _=Depends(require_permission("settings", "update")),
-):
-    updated = await write_traffic_accounting(db, settings)
-    if updated is None:
-        raise HTTPException(503, "Application settings are not initialized")
-    return updated
-
-@router.get("/blazecore-traffic-accounting", response_model=TrafficAccountingSettings)
-async def get_blazecore_traffic_accounting(
-    db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "read")),
-):
-    return await read_blazecore_traffic_accounting(db)
-
-
-@router.put("/blazecore-traffic-accounting", response_model=TrafficAccountingSettings)
-async def modify_blazecore_traffic_accounting(
-    settings: TrafficAccountingSettings, db: AsyncSession = Depends(get_db),
-    _=Depends(require_permission("settings", "update")),
-):
-    updated = await write_blazecore_traffic_accounting(db, settings)
-    if updated is None:
-        raise HTTPException(503, "Application settings are not initialized")
-    return updated

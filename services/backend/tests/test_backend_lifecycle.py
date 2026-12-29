@@ -18,6 +18,7 @@ from app.nats import leader, scheduler_rpc
 from app.notification_delivery.adapters import queue_manager
 from app.subscription_update_history.adapters import runtime as sub_update_buffer
 from config import nats_settings, runtime_settings, server_settings
+from tests.database import isolated_url
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -37,8 +38,8 @@ def test_node_observability_imports_in_both_orders_without_implicitly_importing_
         "NATS_ENABLED": "false",
         "OTEL_SDK_DISABLED": "true",
         "UVICORN_WORKERS": "1",
-        "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
-        "SQLALCHEMY_DATABASE_URL": "sqlite+aiosqlite:///:memory:",
+        "DATABASE_URL": isolated_url(),
+        "SQLALCHEMY_DATABASE_URL": isolated_url(),
     }
     subprocess.run(
         [sys.executable, "-B", "-c", "import sys\n" + scripts[first]],

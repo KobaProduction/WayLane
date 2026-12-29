@@ -1,7 +1,7 @@
 """Git-owned WayLane Node deployment sources remain independent and synchronized."""
 
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import yaml

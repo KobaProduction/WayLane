@@ -182,7 +182,7 @@ installation keeps its users, subscription settings, roles, credentials, JWT
 signing key, and node data; the WayLane bridge never bootstraps or overwrites
 those rows. On PostgreSQL it converts three columns from JSON to JSONB to
 align with current model types; the existing upstream server defaults are
-intentionally retained. On SQLite/MySQL the bridge does not change column
+intentionally retained. On MySQL the bridge does not change column
 storage types. The preserved `bootstrap_seed.json` is a read-only fixture for
 verification; the historical migrations own actual fresh-database seeding.
 
@@ -278,12 +278,7 @@ view remains diagnostic; displayed totals can include an unbilled initial
 baseline. New Node versions enable `stats` and per-level user policy counters
 when materializing Xray; existing Cores may require an explicit restart.
 
-After successful client-traffic acceptance, an authorized administrator enables
-quota accounting in **Settings → Traffic accounting**. It defaults off and is
-persisted in the application database, not an environment variable. The
-`GET/PUT /api/settings/traffic-accounting` endpoints require settings read/update
-permissions. Changes apply immediately; a mode transition invalidates all
-billing baselines atomically, including those of offline Nodes. Cursors initialize to
+Verified traffic accounting is always enabled. Cursors initialize to
 the current stats value without back-charging previous observations, then
 atomically increment Subscription and owning Admin usage only by new verified
 UUID deltas. Repeated frames, old epochs and counter resets are ignored.
@@ -292,8 +287,6 @@ aggregates power new analytics separately from archived numeric Node history.
 
 The source change alone does **not** validate an installed Node version,
 client traffic, commercial reconciliation or actual host firewall access.
-Keep quota accounting off until an authorized runtime acceptance verifies
-SOCKS5 unaffected and explicitly enrolled commercial inbounds.
 
 ## Backend operational telemetry (OTLP / SigNoz)
 

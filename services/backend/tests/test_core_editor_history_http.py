@@ -5,7 +5,7 @@ import asyncio
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source
@@ -15,13 +15,14 @@ from app.db.base import Base, get_db
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
 from app.routers.core import router
+from tests.database import isolated_engine
 
 
 def test_history_restore_is_revision_fenced_and_never_queues_or_exposes_blaze_snapshot(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'history-http.db'}")
+        engine = isolated_engine()
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         app = FastAPI()
         app.include_router(router)

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base
 from app.db.models import Subscription
@@ -14,6 +14,7 @@ from app.db.subscription_events import subscription_device_events
 from app.device_webhook_delivery.adapters import runtime as device_webhook
 from app.subscription.adapters.device_events import device_event_summary
 from app.subscription.adapters.owner_settings import owner_settings
+from tests.database import isolated_engine
 from tests.support.owner_webhooks import webhook_owner
 
 
@@ -27,7 +28,7 @@ def test_exponential_retry_backoff_is_bounded(attempts, expected):
 
 @pytest.mark.asyncio
 async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "retry.db"))
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     @asynccontextmanager

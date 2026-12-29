@@ -5,7 +5,6 @@ from .ports import ResultStore
 
 
 async def accept_result(store: ResultStore, result: CoreResult) -> bool:
-    await store.lock()
     current = await store.current(result)
     update = reconcile(result, current)
     if current is None or update is None:

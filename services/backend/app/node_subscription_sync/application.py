@@ -20,8 +20,6 @@ async def enqueue_changes(store: ReconcileStore, *, commit: bool, max_targets: i
     # No opt-in binding means no need to acquire a write transaction.
     if not await store.has_bindings():
         return 0
-    if commit:
-        await store.begin()
     targets = await store.lock_targets(max_targets + 1)
     if len(targets) > max_targets:
         raise ReconcileConflict("Too many Nodes for one subscription reconcile")

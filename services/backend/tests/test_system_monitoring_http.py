@@ -9,24 +9,26 @@ from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING, STATE_STOPP
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import _scheduler_instance
 from app.db.base import Base, get_db
-from app.db.models import Admin, Subscription, SubscriptionStatus, System, node_agent_registrations
+from app.db.models import Subscription, SubscriptionStatus, System, node_agent_registrations
 from app.models.admin import AdminDetails, AdminRoleData
 from app.nats import scheduler_rpc
 from app.routers.authentication import get_current
 from app.routers.system import router
 from app.system_monitoring import adapters
 from role import Role
+from tests.database import isolated_engine
+from tests.support.admins import seed_admin
 
 _FIXTURE_NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
 
 
 @pytest_asyncio.fixture
 async def system_http(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'system.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
     app.include_router(router)
@@ -49,9 +51,9 @@ async def system_http(tmp_path):
 async def test_registered_subscription_route_preserves_named_own_global_and_permission_reason(system_http):
     app, http, sessions = system_http
     async with sessions() as db:
-        viewer = Admin(username="fixture-viewer", hashed_password="fixture", used_traffic=17)
-        peer = Admin(username="fixture-peer", hashed_password="fixture", used_traffic=31)
-        db.add_all([viewer, peer, System(uplink=81, downlink=92)])
+        viewer = await seed_admin(db, "fixture-viewer", used_traffic=17)
+        peer = await seed_admin(db, "fixture-peer", used_traffic=31)
+        db.add(System(uplink=81, downlink=92))
         await db.flush()
         db.add_all([
             Subscription(admin_id=viewer.id, online_at=datetime.now(UTC)),

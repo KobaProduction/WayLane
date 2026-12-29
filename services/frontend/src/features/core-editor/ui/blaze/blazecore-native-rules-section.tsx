@@ -300,7 +300,7 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
   const [editing, setEditing] = useState<NativeRuleListener | null>(null)
   const [editingRule, setEditingRule] = useState<NativeRuleSummary | null>(null)
   const [fallbackEditing, setFallbackEditing] = useState<NativeRuleListener | null>(null)
-  const [fallbackTarget, setFallbackTarget] = useState('direct')
+  const [fallbackTarget, setFallbackTarget] = useState('reject')
   const [removing, setRemoving] = useState<{ listener: NativeRuleListener; rule: NativeRuleSummary } | null>(null)
   const [tree, setTree] = useState(() => condition('ip_cidr'))
   const [replaceMatch, setReplaceMatch] = useState(false)

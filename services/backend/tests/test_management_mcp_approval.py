@@ -7,7 +7,7 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import repository
 from app.db.base import Base
@@ -19,13 +19,14 @@ from app.management_mcp.application.changes import stage_reload_grace
 from app.management_mcp.domain.access import ToolRejected
 from app.management_mcp.domain.approvals import ReviewConflict
 from app.management_mcp.domain.changes import GraceChange
+from tests.database import isolated_engine
 from tests.test_management_mcp_staging import CLOCK, principal, saved_document
 
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    db_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'mcp-approvals.db'}")
+    db_engine = isolated_engine()
     try:
         async with db_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -83,7 +84,7 @@ async def _exercise_concurrent(sessions):
 
 
 @pytest.mark.asyncio
-async def test_two_sqlite_requests_make_only_one_saved_edit(sessions):
+async def test_two_timescale_requests_make_only_one_saved_edit(sessions):
     await _exercise_concurrent(sessions)
 
 

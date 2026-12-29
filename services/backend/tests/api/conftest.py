@@ -6,10 +6,11 @@ import aiocache
 import pytest
 from sqlalchemy import select
 
+from app.db import base
 from app.db.models import Admin, Settings
 from app.models.admin import hash_password
 
-from . import GetTestDB, TestSession, client
+from . import TestSession, client, engine
 from .helpers import auth_headers, create_core, create_group, delete_core, delete_group, get_inbounds
 
 
@@ -28,11 +29,13 @@ aiocache.cached = dummy_cached
 def mock_db_session(monkeypatch: pytest.MonkeyPatch):
     db_session = MagicMock(spec=TestSession)
     monkeypatch.setattr("app.settings.GetDB", db_session)
-    monkeypatch.setattr("app.subscription_update_history.adapters.runtime.GetDB", GetTestDB)
-    # get_secret_key is cached, so through the app engine it would leave a pooled
-    # connection on a TestClient loop that is closed after the request.
-    monkeypatch.setattr("app.credential_material.adapters.signing_key.GetDB", GetTestDB)
-    return db_session
+    # Each TestClient request can run on a different loop. Bind all sessions,
+    # including those opened outside FastAPI dependencies, to the same NullPool.
+    base.SessionLocal.configure(bind=engine)
+    try:
+        yield db_session
+    finally:
+        base.SessionLocal.configure(bind=base.engine)
 
 
 @pytest.fixture(autouse=True)

@@ -4,14 +4,16 @@ from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import func, select
 
 from app.core_wireguard_deployment.adapters.device_keys import device_keys
 from app.db import AsyncSession
 from app.db.crud.hwid import delete_subscription_hwid, get_subscription_hwids, reset_subscription_hwids
 from app.db.crud.wireguard_leases import device_bindings
-from app.db.models import Subscription
+from app.db.models import Subscription, node_agent_blazecore_peer_hours
+from app.db.tunnel_identity import tunnel_device_id
 from app.models.admin import AdminDetails
-from app.models.subscription_models import SubscriptionHWIDListResponse, SubscriptionHWIDResponse
+from app.models.subscription_models import DeviceTunnelTraffic, SubscriptionHWIDListResponse, SubscriptionHWIDResponse
 from app.operation.permissions import PermissionDenied, enforce_permission
 from app.subscription.application.admin_devices import (
     DeviceOwnerHidden,
@@ -19,6 +21,20 @@ from app.subscription.application.admin_devices import (
     delete_admin_device,
     resolve_device_owner,
 )
+
+
+async def _attach_tunnel_usage(db: AsyncSession, subject: UUID, devices: list[SubscriptionHWIDResponse]) -> None:
+    if not devices:
+        return
+    by_id = {tunnel_device_id(subject, device.id, device.created_at).hex: device for device in devices}
+    c = node_agent_blazecore_peer_hours.c
+    query = (
+        select(c.device_id, func.sum(c.uplink), func.sum(c.downlink), func.count(c.peer_id.distinct()))
+        .where(c.subscription_uuid == subject, c.device_id.in_(by_id))
+        .group_by(c.device_id)
+    )
+    for key, up, down, count in await db.execute(query):
+        by_id[key].tunnel_traffic = DeviceTunnelTraffic(upload=str(up), download=str(down), peers=count)
 
 
 class SqlAdminDevices:
@@ -40,6 +56,7 @@ class SqlAdminDevices:
     async def listed(self, uuid: UUID) -> SubscriptionHWIDListResponse:
         rows = await get_subscription_hwids(self.db, uuid)
         views = [SubscriptionHWIDResponse.model_validate(row) for row in rows]
+        await _attach_tunnel_usage(self.db, uuid, views)
         indexed = {view.id: view for view in views}
         for binding in await device_bindings(self.db, uuid):
             if view := indexed.get(binding.device_id):

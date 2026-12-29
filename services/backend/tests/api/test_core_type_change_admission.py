@@ -14,7 +14,7 @@ from app.db.models import (
     node_agent_xray_desired,
     node_agent_xray_managed_inbounds,
 )
-from tests.api import IS_SQLITE, TestSession, client
+from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, create_core, delete_core, unique_name
 from tests.test_core_presets import core_example, sample_private
 
@@ -165,7 +165,6 @@ def revise_profile(headers, core, label):
     assert response.json()["revision"] == core["revision"] + 1
 
 
-@pytest.mark.skipif(not IS_SQLITE, reason="SQLite reuses the highest deleted Core rowid")
 @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
 def test_deleted_core_history_cannot_reattach_to_reused_id(access_token, monkeypatch, bulk):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
@@ -194,6 +193,15 @@ def test_deleted_core_history_cannot_reattach_to_reused_id(access_token, monkeyp
         assert editor_versions(headers, retired_id) == []
         assert editor_versions(headers, retained["id"]) == retained_versions
 
+        # Simulate an imported ID being reused in this isolated worker database.
+        from sqlalchemy import text
+
+        async def reuse_identifier():
+            async with TestSession.begin() as db:
+                await db.execute(text("SELECT setval(pg_get_serial_sequence('core_configs', 'id'), :id, false)"),
+                                 {"id": retired_id})
+
+        asyncio.run(reuse_identifier())
         replacement = create_core(access_token, config=core_example(), name=unique_name("replacement"))
         owned_ids.add(replacement["id"])
         assert replacement["id"] == retired_id

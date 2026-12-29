@@ -6,11 +6,12 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import node_agent_awg_desired, node_agent_events, node_agent_registrations
 from app.node_binary_transport import adapters as control
+from tests.database import isolated_engine
 from tests.node_registry_fixture import node_http
 
 RETIRED_CAPABILITIES = ["awg.protobuf.binary", "awg.peer.endpoint.v1"]
@@ -42,7 +43,7 @@ async def seed_archive(sessions, node, secret):
 async def test_old_awg_report_stays_connected_and_cannot_replay_or_write(tmp_path, monkeypatch):
     node = str(uuid4())
     secret = f"wl_node_{node}_synthetic_only"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'archived-awg.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(control, "SessionLocal", sessions)
     try:

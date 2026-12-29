@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.composable_presets import adapters as presets
 from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
@@ -20,6 +20,7 @@ from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def wg_hop() -> dict:
@@ -70,7 +71,7 @@ def test_saved_native_deletion_handles_revision_refs_encryption_and_node_separat
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'native-lifecycle.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -111,7 +112,7 @@ def test_bound_native_listener_cannot_be_removed_without_detaching_block(tmp_pat
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'protected-delete.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import replace_native_operator_entry
@@ -15,6 +15,7 @@ from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import NativeEntryReplaceInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def fixture():
@@ -54,7 +55,7 @@ def test_replace_only_one_explicitly_named_native_entry_and_preserve_other_secre
 def test_saved_native_replacement_cas_preserves_group_refs_and_no_node_side_effect(tmp_path, monkeypatch):
     monkeypatch.setenv('WAYLANE_TLS_SECRET_KEY',Fernet.generate_key().decode())
     async def exercise():
-        engine=create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "replace.db"}')
+        engine=isolated_engine()
         async with engine.begin() as conn: await conn.run_sync(Base.metadata.create_all)
         sessions=async_sessionmaker(engine,expire_on_commit=False)
         try:

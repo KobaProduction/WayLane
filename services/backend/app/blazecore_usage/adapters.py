@@ -2,7 +2,7 @@
 
 The existing authenticated Node WSS is the only transport. The group binding
 is explicit; never infer admission from the presence of a subscription UUID.
-Commercial counters require confirmed grants and an enabled accounting setting.
+Traffic counters require a confirmed grant.
 """
 
 import hashlib
@@ -13,7 +13,7 @@ from typing import Annotated
 from uuid import UUID
 
 from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import insert, select, update
+from sqlalchemy import bindparam, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_control.domain.release import (
@@ -23,11 +23,10 @@ from app.blazecore_control.domain.release import (
 )
 from app.blazecore_grants import domain as grant_policy
 from app.blazecore_grants.application import BoundGrantProjection, build_checked_grants, build_grants
-from app.blazecore_usage.application import reconcile_usage
+from app.blazecore_peer_usage.adapters import apply_peer_usage
+from app.blazecore_usage.application import reconcile_scopes, reconcile_usage
 from app.blazecore_usage.domain import Observation, SampleDecision, UsageSample, UsageSnapshot, observed_lease
-from app.db.base import begin_immediate_if_sqlite
-from app.db.core_occupancy import owned_operation, power_in_flight, switching
-from app.db.crud.settings import read_blazecore_traffic_accounting
+from app.db.core_occupancy import power_in_flight, switching
 from app.db.models import (
     Admin,
     AdminRole,
@@ -35,8 +34,10 @@ from app.db.models import (
     Subscription,
     node_agent_blazecore_desired,
     node_agent_blazecore_groups,
+    node_agent_blazecore_peer_hours,
     node_agent_blazecore_profiles,
     node_agent_blazecore_scope_cursors,
+    node_agent_blazecore_totals,
     node_agent_blazecore_usage,
     node_agent_blazecore_usage_hours,
     node_agent_registrations,
@@ -44,6 +45,7 @@ from app.db.models import (
 )
 from app.db.subscription_admission import subscription_admission_predicates
 from app.db.subscription_reconcile import mark_reconcile_intent
+from app.nats.subscription_traffic import traffic_committed
 
 blaze_credentials = grant_policy.blaze_credentials
 BLAZE_ACCESS_CAPABILITY = grant_policy.BLAZE_ACCESS_CAPABILITY
@@ -90,6 +92,8 @@ class BlazeAccessSample(BaseModel):
         return exact_uint64(value) if value is not None else None
 
 
+PeerId = Annotated[str, Field(strict=True, pattern=r"^[a-f0-9]{32}$")]
+PeerRow = tuple[PeerId, DecimalUint64, DecimalUint64, DecimalUint64]
 SCOPED_USAGE = "blazecore.inbound-usage.v1"
 
 
@@ -121,6 +125,9 @@ ScopeTag = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
 
 
 class BlazeAccessReport(BaseModel):
+    peer_traffic_ready: bool = Field(default=False, strict=True)
+    peer_usage_gap: bool = Field(default=False, strict=True)
+    peer_usage: list[PeerRow] | None = Field(default=None, max_length=2 * MAX_EPOCH_SUBJECTS)
     peer_document_revision: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,9}$")
     peer_sync_id: UUID4 | None = None
     peer_profile_revision: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,9}$")
@@ -137,8 +144,28 @@ class BlazeAccessReport(BaseModel):
     def exact_counter(cls, value):
         return exact_uint64(value)
 
+    @property
+    def can_meter_peers(self) -> bool:
+        return self.peer_traffic_ready and not self.peer_usage_gap
+
+    @field_validator("peer_usage")
+    @classmethod
+    def validate_peers(cls, rows):
+        seen = set()
+        for _, detail, up, down in rows or ():
+            if detail == "0" or detail in seen:
+                raise ValueError("Invalid tunnel counter ID")
+            seen.add(detail)
+            for value in (detail, up, down):
+                exact_uint64(value)
+        return rows
+
     @model_validator(mode="after")
     def unique_subjects(self):
+        if self.peer_usage_gap and self.peer_usage is not None:
+            raise ValueError("Inconsistent tunnel coverage")
+        if (self.peer_usage is not None or self.peer_usage_gap) and not self.peer_sync_id:
+            raise ValueError("Missing peer receipt")
         if sum(len(s.usage) for s in (self.scopes or {}).values()) > MAX_EPOCH_SUBJECTS:
             raise ValueError("Too many scoped counters")
         if (self.peer_sync_id is None) != (self.peer_profile_revision is None):
@@ -149,11 +176,9 @@ class BlazeAccessReport(BaseModel):
 
 
 async def lock_running_blaze(
-    db: AsyncSession, node_uuid: str, generation: int, *, transaction_started: bool = False, editing: bool = False,
+    db: AsyncSession, node_uuid: str, generation: int, *, editing: bool = False,
 ):
     """Lock Node then desired row; use the same order as lifecycle/group writes."""
-    if not transaction_started and not (editing and owned_operation(db)):
-        await begin_immediate_if_sqlite(db)
     node = (await db.execute(select(
         node_agent_registrations.c.status, node_agent_registrations.c.capabilities,
     ).where(node_agent_registrations.c.node_uuid == node_uuid).with_for_update())).one_or_none()
@@ -280,7 +305,7 @@ def lease_evidence(previous: dict, report: BlazeAccessReport, sample: BlazeAcces
     return observed_lease(previous, receipt, now)
 
 
-async def charge_blaze_delta(db: AsyncSession, subscription_uuid: UUID, charge: int, now: datetime) -> bool:
+async def charge_blaze_delta(db: AsyncSession, subscription_uuid: UUID, charge: int, now: datetime) -> tuple[bool, int | None]:
     """Atomic technical quota accounting, preserving the Xray lock order."""
     if charge <= 0 or charge > MAX_TOTAL_BYTES:
         raise BlazeAccountingError("BlazeCore counter exceeds accounting bounds")
@@ -290,7 +315,7 @@ async def charge_blaze_delta(db: AsyncSession, subscription_uuid: UUID, charge: 
     result = await db.execute(update(Subscription).where(
         Subscription.uuid == subscription_uuid,
         Subscription.used_traffic <= MAX_TOTAL_BYTES - charge,
-    ).values(used_traffic=Subscription.used_traffic + charge, online_at=now))
+    ).values(used_traffic=Subscription.used_traffic + charge, online_at=func.greatest(Subscription.online_at, now)))
     if result.rowcount != 1:
         raise BlazeAccountingError("BlazeCore subscription counter overflow")
     if admin_id is not None:
@@ -299,28 +324,43 @@ async def charge_blaze_delta(db: AsyncSession, subscription_uuid: UUID, charge: 
         ).values(used_traffic=Admin.used_traffic + charge))
         if result.rowcount != 1:
             raise BlazeAccountingError("BlazeCore administrator counter overflow")
-    return bool(limit and limit > 0 and used < limit <= used + charge)
+    return bool(limit and limit > 0 and used < limit <= used + charge), admin_id
 
 
 class SqlUsageStore:
-    def __init__(self, db: AsyncSession, node: str, generation: int, epoch: str, *, observation: dict | None = None) -> None:
+    def __init__(self, db: AsyncSession, node: str, generation: int, epoch: str, *, observation: dict | None = None,
+                 peer_samples=None, on_usage=None, verify_scopes=None) -> None:
+        self.verify_scopes = verify_scopes
+        self.on_usage = on_usage
+        self.traffic_owners: set[int | None] = set()
+        self.up = self.down = 0
+        self.peer_samples = peer_samples
         self.observation = observation
         self.db = db
         self.node = node
         self.generation = generation
         self.epoch = epoch
 
-    async def lock_report(self, subjects: tuple[UUID, ...]) -> tuple[bool, bool]:
-        # Settings -> Subscription -> Node -> desired -> usage, matching Xray.
-        await begin_immediate_if_sqlite(self.db)
-        billing = (await read_blazecore_traffic_accounting(self.db, lock=True)).enabled
-        if billing and self.db.bind is not None and self.db.bind.dialect.name != "sqlite":
-            await self.db.execute(select(Subscription.uuid).where(
-                Subscription.uuid.in_(subjects)).order_by(Subscription.uuid).with_for_update())
-        running = await lock_running_blaze(self.db, self.node, self.generation, transaction_started=True)
+    async def lock_report(self, subjects: tuple[UUID, ...]) -> bool:
+        # Match Xray lock order: subscriptions, Node, desired state, cursors.
+        owners = set(subjects) | {s.binding.subject for s in self.peer_samples or ()}
+        await self.db.execute(select(Subscription.uuid).where(
+            Subscription.uuid.in_(owners)
+        ).order_by(Subscription.uuid).with_for_update())
+        running = await lock_running_blaze(self.db, self.node, self.generation)
         if running and self.observation:
-            return billing, await self._observe_session()
-        return billing, running is not None
+            return await self._observe_session()
+        return running is not None
+
+    async def account_peers(self, now):
+        if self.observation and self.peer_samples is not None:
+            await apply_peer_usage(self, now)
+
+    async def verified_scopes(self, report, now):
+        return await self.verify_scopes(self.db, self.generation, report, now) if self.verify_scopes else []
+
+    async def account_scopes(self, verified, now):
+        await apply_scoped_usage(self, verified, now)
 
     async def _observe_session(self) -> bool:
         node = node_agent_registrations
@@ -366,7 +406,9 @@ class SqlUsageStore:
         return profile["revision"], {UUID(g["subscription_uuid"]): blaze_credential_digest(g) for g in grants}
 
     async def charge(self, subscription: UUID, amount: int, now: datetime) -> bool:
-        return await charge_blaze_delta(self.db, subscription, amount, now)
+        crossed, owner = await charge_blaze_delta(self.db, subscription, amount, now)
+        self.traffic_owners.add(owner)
+        return crossed
 
     async def record(self, sample: UsageSample, decision: SampleDecision, now: datetime) -> None:
         table = node_agent_blazecore_usage
@@ -375,49 +417,80 @@ class SqlUsageStore:
                 table.c.node_uuid == self.node, table.c.epoch == self.epoch,
                 table.c.subscription_uuid == sample.subscription,
             ))).one()
-            await add_usage_hour(self.db, self.node, sample.subscription, now,
-                                 int(sample.uplink) - int(previous.uplink), int(sample.downlink) - int(previous.downlink))
+            await self.record_proxy_hour(
+                sample.subscription, now, int(sample.uplink) - int(previous.uplink), int(sample.downlink) - int(previous.downlink),
+            )
         await self.db.execute(update(table).where(
             table.c.node_uuid == self.node, table.c.epoch == self.epoch,
             table.c.subscription_uuid == sample.subscription,
         ).values(uplink=sample.uplink, downlink=sample.downlink, observed_at=now,
                  billing_ready=decision.eligible, **decision.lease))
 
+    async def record_peer_hours(self, config_id, now, deltas):
+        table = node_agent_blazecore_peer_hours
+        bucket = now.replace(minute=0, second=0, microsecond=0)
+        scope = table.c.node_uuid == self.node, table.c.bucket_start == bucket
+        query = select(table).where(*scope, table.c.peer_id.in_([peer for peer, _ in deltas]))
+        previous = {r.peer_id: r for r in await self.db.execute(query)}
+        fresh, changed = [], []
+        for (peer, binding), (up, down) in deltas.items():
+            _check_increment(previous.get(peer), up, down)
+            self.up += up
+            self.down += down
+            if peer in previous:
+                changed.append({"peer": peer, "up": up, "down": down})
+            else:
+                fresh.append({"node_uuid": self.node, "bucket_start": bucket, "peer_id": peer, "config_id": config_id,
+                              "subscription_uuid": binding.subject, "inbound_tag": binding.inbound, "device_id": binding.device,
+                              "uplink": up, "downlink": down})
+        await _write_peer_hours(self.db, scope, fresh, changed)
+
+    async def record_proxy_hour(self, subject, now, up, down):
+        key = {"node_uuid": self.node, "subscription_uuid": subject, "bucket_start": now.replace(minute=0, second=0, microsecond=0)}
+        await _increment(self.db, node_agent_blazecore_usage_hours, key, up, down)
+        self.up += up
+        self.down += down
+
     async def request_reconcile(self) -> None:
         await mark_reconcile_intent(self.db)
 
     async def commit(self) -> None:
+        if self.up or self.down:
+            await _increment(self.db, node_agent_blazecore_totals, {"node_uuid": self.node}, self.up, self.down)
         await self.db.commit()
+        await traffic_committed(self.traffic_owners)
+        if self.on_usage and (self.up or self.down):
+            await self.on_usage(self.node)
 
 
-async def add_usage_hour(db, node, subject, now, up, down):
-    hours = node_agent_blazecore_usage_hours
-    bucket = now.replace(minute=0, second=0, microsecond=0)
-    key = {"node_uuid": node, "subscription_uuid": subject, "bucket_start": bucket}
-    match = (hours.c.node_uuid == node, hours.c.subscription_uuid == subject, hours.c.bucket_start == bucket)
+async def _write_peer_hours(db, scope, fresh, changed):
+    table = node_agent_blazecore_peer_hours
+    if fresh:
+        await db.execute(insert(table), fresh)
+    if changed:
+        stmt = update(table).where(*scope, table.c.peer_id == bindparam("peer")).values(
+            uplink=table.c.uplink + bindparam("up"), downlink=table.c.downlink + bindparam("down"),
+        )
+        await db.execute(stmt, changed)
+
+
+def _check_increment(previous, up, down):
+    if previous is not None:
+        up += previous.uplink
+        down += previous.downlink
+    if max(up, down) > MAX_TOTAL_BYTES:
+        raise BlazeAccountingError("BlazeCore traffic counter overflow")
+
+
+async def _increment(db, table, key, up, down):
     # Caller holds the registration row lock for this Node.
-    prev = (await db.execute(select(hours).where(*match))).mappings().one_or_none()
+    match = tuple(table.c[k] == v for k, v in key.items())
+    prev = (await db.execute(select(table).where(*match))).one_or_none()
+    _check_increment(prev, up, down)
     if prev is None:
-        await db.execute(insert(hours).values(**key, uplink=up, downlink=down))
+        await db.execute(insert(table).values(**key, uplink=up, downlink=down))
         return
-    if max(prev["uplink"] + up, prev["downlink"] + down) > MAX_TOTAL_BYTES:
-        raise BlazeAccountingError("BlazeCore hourly counter overflow")
-    await db.execute(update(hours).where(*match).values(
-        uplink=prev["uplink"] + up, downlink=prev["downlink"] + down,
-    ))
-
-
-async def reconcile_scopes(store, report, verify_scopes):
-    subjects = {row[0] for scope in report.scopes.values() for row in scope.usage}
-    enabled, active = await store.lock_report(tuple(subjects))
-    if not active:
-        return False
-    if enabled and subjects and verify_scopes:
-        now = datetime.now(UTC)
-        verified = await verify_scopes(store.db, store.generation, report, now)
-        await apply_scoped_usage(store, verified, now)
-    await store.commit()
-    return True
+    await db.execute(update(table).where(*match).values(uplink=prev.uplink + up, downlink=prev.downlink + down))
 
 
 async def apply_scoped_usage(store, verified, now):
@@ -437,7 +510,7 @@ async def apply_scoped_usage(store, verified, now):
     for subject, (up, down) in totals.items():
         if await store.charge(subject, up + down, now):
             await store.request_reconcile()
-        await add_usage_hour(store.db, store.node, subject, now, up, down)
+        await store.record_proxy_hour(subject, now, up, down)
 
 
 async def advance_cursor(db, previous, key, state, up, down, expires, now):
@@ -459,7 +532,7 @@ async def advance_cursor(db, previous, key, state, up, down, expires, now):
 
 
 async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int, report: BlazeAccessReport,
-                              *, session: str | None = None, verify_scopes=None) -> bool:
+                              *, session: str | None = None, verify_scopes=None, peer_samples=None, on_usage=None) -> bool:
     sync_id = str(report.applied_sync_id) if report.applied_sync_id is not None else None
     snapshot = UsageSnapshot(
         report.revision, sync_id, report.runtime_generation,
@@ -468,9 +541,11 @@ async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int,
     observation = None
     if session:
         observation = {"session": session, "epoch": str(report.epoch), "generation": generation,
-                       "document_revision": report.peer_document_revision,
+                       "peer_traffic_ready": report.can_meter_peers,
+                       "document_revision": report.peer_document_revision, "peer_revision": report.peer_profile_revision,
                        "runtime_generation": report.runtime_generation, "at": datetime.now(UTC).timestamp()}
-    store = SqlUsageStore(db, node_uuid, generation, str(report.epoch), observation=observation)
+    store = SqlUsageStore(db, node_uuid, generation, str(report.epoch), observation=observation,
+                          peer_samples=peer_samples, on_usage=on_usage, verify_scopes=verify_scopes)
     if report.scopes is not None:
-        return await reconcile_scopes(store, report, verify_scopes)
+        return await reconcile_scopes(store, report, lambda: datetime.now(UTC))
     return await reconcile_usage(store, snapshot, lambda: datetime.now(UTC))

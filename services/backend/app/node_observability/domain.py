@@ -23,15 +23,15 @@ def bounded(rows, maximum, message):
 
 
 def public_assignment(row, apply_available: bool):
-    config = row["config"] if isinstance(row["config"], dict) else {}
-    outbounds = config.get("outbounds") if isinstance(config.get("outbounds"), list) else []
-    tags = sorted({item["tag"] for item in outbounds if isinstance(item, dict)
-                   and isinstance(item.get("tag"), str) and item["tag"]})
-    return {"node_uuid": row["node_uuid"], "display_name": row["display_name"],
-            "registration_status": row["registration_status"], "runtime_status": row["runtime_status"],
-            "apply_available": apply_available,
-            "generation": row["generation"], "applied_generation": row["applied_generation"],
-            "outbound_tags": tags[:256], "latency_supported": False}
+    return {
+        "node_uuid": row["node_uuid"],
+        "display_name": row["display_name"],
+        "registration_status": row["registration_status"],
+        "runtime_status": row["runtime_status"],
+        "apply_available": apply_available,
+        "generation": row["generation"],
+        "applied_generation": row["applied_generation"],
+    }
 
 
 def public_event(row):
@@ -60,7 +60,9 @@ def _summary_row(row, totals, cutoff):
     return {"node_uuid": row["node_uuid"], "display_name": row["display_name"], "status": row["status"],
             "wss_fresh": row["status"] == "approved" and seen is not None and seen >= cutoff,
             "last_seen_at": seen, "machine_metrics_received_at": row.get("machine_metrics_received_at"),
-            "cpu_logical_count": metrics.get("cpu_logical_count"),
+            "cpu_logical_count": metrics.get("cpu_logical_count"), "cpu_percent": metrics.get("cpu_percent"),
+            "load_1": metrics.get("load_1"), "disk_total_bytes": metrics.get("disk_total_bytes"),
+            "disk_free_bytes": metrics.get("disk_free_bytes"),
             "memory_total_bytes": metrics.get("memory_total_bytes"),
             "memory_available_bytes": metrics.get("memory_available_bytes"), "uptime_seconds": metrics.get("uptime_seconds"),
             "total_uplink": str(totals[0]), "total_downlink": str(totals[1])}

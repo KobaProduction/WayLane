@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import (
     node_agent_operations,
     node_agent_registrations,
@@ -33,7 +32,6 @@ class SQLQueueStore:
         self.db = db
 
     async def lock_node(self, node):
-        await begin_immediate_if_sqlite(self.db)
         fields = node_agent_registrations.c
         query = select(fields.status, fields.capabilities, fields.last_seen_at).where(
             fields.node_uuid == node,
@@ -125,7 +123,6 @@ class _SQLReports:
         self.db = db
 
     async def lock_and_read(self, node: str):
-        await begin_immediate_if_sqlite(self.db)
         fields = node_agent_operations.c
         query = select(fields.operation_id, fields.generation, fields.status, fields.action, fields.image,
                        fields.progress).where(fields.node_uuid == node).with_for_update()

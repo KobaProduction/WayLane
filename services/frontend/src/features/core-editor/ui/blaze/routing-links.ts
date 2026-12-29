@@ -13,6 +13,7 @@ export function routeTargetLabel(group: NativeGroup, tr: Translate) {
 
 export function nativeRoutingDestination(item: NativeInboundRoute, groups: readonly NativeGroup[], tr: Translate): string {
   if (item.policy) return item.policy
+  if (item.mode === 'block') return tr('nativeRuleBlock')
   if (item.mode === 'direct') return 'DIRECT'
   if (item.mode === 'unassigned') return tr('routeUnassigned')
   if (item.mode === 'custom') return tr('routeCustom')
@@ -21,18 +22,14 @@ export function nativeRoutingDestination(item: NativeInboundRoute, groups: reado
   return target ? `${target.name} · ${routeTargetLabel(target, tr)}` : `${tr('routeMissing')}: ${item.group_name ?? '—'}`
 }
 
-export function nativeRoutingChoice(item: NativeInboundRoute): string {
-  if (item.mode === 'group') return `group:${item.group_name ?? ''}`
-  if (item.mode === 'direct') return 'direct'
-  return '' // Unassigned and managed automatic routes must never be treated as editable DIRECT.
-}
+export { routingChoice as nativeRoutingChoice } from '../../lib/blaze-document-draft'
 
 export function nativeRoutingUpdate(revision: number, choice: string, groups: readonly NativeGroup[]): {
   expected_revision: number
-  mode: 'direct' | 'group'
+  mode: 'block' | 'direct' | 'group'
   group_name?: string
 } | null {
-  if (choice === 'direct') return { expected_revision: revision, mode: 'direct' }
+  if (choice === 'direct' || choice === 'block') return { expected_revision: revision, mode: choice }
   const target = groups.find(group => `group:${group.name}` === choice)
   if (!target) return null
   return { expected_revision: revision, mode: 'group', group_name: target.name }

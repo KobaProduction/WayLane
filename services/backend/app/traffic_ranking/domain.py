@@ -1,7 +1,7 @@
 """Query policy for Xray's additive, hour-attributed traffic observations."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Literal
 from uuid import UUID
 
@@ -25,6 +25,7 @@ class Filters:
     status: Status | None
     excluded_nodes: tuple[UUID, ...]
     excluded_subscriptions: tuple[UUID, ...]
+    peer_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class Ranking:
     sort: Sort
     limit: int
     offset: int
+    zone: tzinfo = UTC
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +56,7 @@ class RankedEntity:
     name: str
     status: Status | None
     counts: TrafficCounts
+    has_peers: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +111,11 @@ def excluded_ids(csv: str | None) -> tuple[UUID, ...]:
     return tuple(dict.fromkeys(UUID(item.strip()) for item in values))
 
 
-def incomplete_period(period_start: datetime, period: Period, window: Window, now: datetime) -> bool:
-    duration = timedelta(days=1) if period == "day" else timedelta(hours=1)
-    return period_start < window.start or period_start + duration > min(now, window.end)
+def incomplete_period(period_start: datetime, period: Period, window: Window, now: datetime, zone: tzinfo = UTC) -> bool:
+    if period == "hour":
+        return period_start < window.start or period_start + timedelta(hours=1) > min(now, window.end)
+    local = period_start.astimezone(zone)
+    tomorrow = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    # A report hour belongs to the local date of its start, including half-hour zones.
+    first = period_start + timedelta(minutes=(-period_start.minute) % 60)
+    return first < window.start or tomorrow.astimezone(UTC) > min(now, window.end)

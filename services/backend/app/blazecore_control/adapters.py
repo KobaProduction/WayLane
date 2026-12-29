@@ -14,9 +14,7 @@ from app.blazecore_control.domain.release import (
 from app.blazecore_profile.adapters import public_profile
 from app.blazecore_replacement.adapters.guard import replacement_switching
 from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_blaze
-from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import core_slot_available, power_in_flight, switching
-from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
     Group,
     node_agent_blazecore_desired as desired,
@@ -41,7 +39,6 @@ class SQLBlazeState:
         self.db = db
 
     async def lock_node(self, node):
-        await begin_immediate_if_sqlite(self.db)
         row = (await self.db.execute(select(registrations.c.status, registrations.c.capabilities)
                .where(registrations.c.node_uuid == node).with_for_update())).one_or_none()
         if row and (await replacement_switching(self.db, node) or await switching(self.db, node)):
@@ -103,9 +100,6 @@ class SQLBlazeState:
         await self.db.execute(delete(groups).where(groups.c.node_uuid == node))
         if group_id is not None:
             await self.db.execute(insert(groups).values(node_uuid=node, group_id=group_id, generation=generation))
-
-    async def billing(self):
-        return (await read_blazecore_traffic_accounting(self.db)).enabled
 
     async def invalidate_billing(self, node):
         await invalidate_blaze_billing(self.db, node)

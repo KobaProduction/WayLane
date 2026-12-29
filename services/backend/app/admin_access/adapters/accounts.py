@@ -32,7 +32,7 @@ async def provider_subscriptions(db: AsyncSession, admin_ids: list[int]) -> bool
     if not admin_ids:
         return False
     # Match the existing lock order and transaction: provider creation references
-    # these same Admin rows. SQLite ignores FOR UPDATE, PostgreSQL serializes it.
+    # these same Admin rows.
     await db.execute(
         select(Admin.id).where(Admin.id.in_(sorted(set(admin_ids)))).order_by(Admin.id).with_for_update(of=Admin)
     )

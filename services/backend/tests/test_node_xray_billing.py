@@ -11,8 +11,6 @@ from app.db import subscription_reconcile
 from app.db.crud.settings import (
     get_settings_for_update,
     modify_settings,
-    read_traffic_accounting,
-    write_traffic_accounting,
 )
 from app.db.models import (
     Admin,
@@ -25,7 +23,7 @@ from app.db.models import (
     node_agent_xray_usage_cursors,
     node_agent_xray_usage_hours,
 )
-from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
+from app.models.settings import General, SettingsSchema
 from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
 from app.subscription.application.reconcile_intents import process_reconcile_intents
 from app.xray_traffic.adapters import (
@@ -43,27 +41,19 @@ def sample(epoch, sid, up, down):
     )
 
 
-async def configure(db, enabled):
-    result = await write_traffic_accounting(db, TrafficAccountingSettings(enabled=enabled))
-    assert result is not None and result.enabled is enabled
-
-
 async def seed_settings(factory):
     async with factory() as db:
         db.add(Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}))
         await db.commit()
-        assert (await read_traffic_accounting(db)).enabled is True
-        await configure(db, False)
 
 
-def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path):
+def test_traffic_cursors_are_automatic_idempotent_and_reset_safe(tmp_path):
     async def run():
         engine, factory, _agent, node_uuid, paid_uuid, _ = await setup_db(tmp_path)
         try:
             await seed_settings(factory)
             from app.routers.node_registry import ManagedInboundInput, enable_managed_xray_inbound
             async with factory() as db:
-                await configure(db, True)
                 await enable_managed_xray_inbound(
                     node_uuid, "allow-vless", ManagedInboundInput(expected_generation=1), db=db, _=object()
                 )
@@ -83,6 +73,10 @@ def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path):
                 assert first["billed_bytes"] == 0  # Initial baseline, no back billing.
                 await record_xray_traffic(db, str(node_uuid), sample(epoch1, paid_uuid, 120, 230))
                 await record_xray_traffic(db, str(node_uuid), sample(epoch1, paid_uuid, 120, 230))
+                last_traffic = (await db.get(Subscription, paid_uuid)).online_at
+                assert last_traffic is not None
+                await record_xray_traffic(db, str(node_uuid), sample(epoch1, paid_uuid, 120, 230))
+                assert (await db.get(Subscription, paid_uuid)).online_at == last_traffic
                 epoch2 = epoch1 + timedelta(hours=1)
                 await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 25, 35))
                 await record_xray_traffic(db, str(node_uuid), sample(epoch1, paid_uuid, 999, 999))
@@ -96,34 +90,11 @@ def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path):
                 assert sum(h["uplink"] for h in hours) == 145
                 assert sum(h["downlink"] for h in hours) == 265
 
-                await configure(db, False)
-                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 100, 100))
-                assert (await db.get(Subscription, paid_uuid)).used_traffic == 110
-                await configure(db, True)
-                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 130, 140))
-                assert (await db.get(Subscription, paid_uuid)).used_traffic == 110
-                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 150, 150))
-                assert (await db.get(Subscription, paid_uuid)).used_traffic == 140
-                assert (await db.get(Admin, owner_id)).used_traffic == 140
-
-                await db.commit()
-                async with factory() as other:
-                    await configure(other, False)
-                    await configure(other, True)
-                await db.refresh(await db.get(Subscription, paid_uuid))
-                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 900, 900))
-                assert (await db.get(Subscription, paid_uuid)).used_traffic == 140
-                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 910, 920))
-                assert (await db.get(Subscription, paid_uuid)).used_traffic == 170
-                # Same-value saves and general settings changes preserve the
-                # baseline. An old form cannot accidentally disable billing.
-                await configure(db, True)
                 row = await get_settings_for_update(db)
                 await modify_settings(db, row, SettingsSchema(general=General()))
-                assert (await read_traffic_accounting(db)).enabled is True
-                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 915, 925))
-                assert (await db.get(Subscription, paid_uuid)).used_traffic == 180
-                assert (await db.get(Admin, owner_id)).used_traffic == 180
+                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 35, 45))
+                assert (await db.get(Subscription, paid_uuid)).used_traffic == 130
+                assert (await db.get(Admin, owner_id)).used_traffic == 130
         finally:
             await engine.dispose()
     asyncio.run(run())
@@ -139,7 +110,6 @@ def test_quota_transition_commits_and_retries_durable_refresh_at_scale(tmp_path,
                 enable_managed_xray_inbound,
             )
             async with factory() as db:
-                await configure(db, True)
                 await enable_managed_xray_inbound(
                     node_uuid, "allow-vless", ManagedInboundInput(expected_generation=1), db=db, _=object()
                 )

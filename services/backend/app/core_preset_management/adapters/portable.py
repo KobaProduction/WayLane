@@ -11,7 +11,6 @@ from app.composable_presets.adapters import repository, resolve_for_node
 from app.composable_presets.domain.semantics import PORTABLE_SLOTS, RealityPreset, VlessPreset, parse_portable
 from app.core_preset_management.application import CorePresetCatalog
 from app.core_preset_management.domain import SHARED_SOURCE_KEY, PresetRevisionConflict, PresetTargetInvalid
-from app.db.crud.core import begin_core_projection_command
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 from app.tls_material.domain import TlsPresetError
 
@@ -74,7 +73,6 @@ class SqlPinnedPresetCatalog(SqlCorePresetCatalogStore):
 
 
 async def create_pinned_projection(db, refresh, name: str, identifier: str, revision: int):
-    await begin_core_projection_command(db)
     projection = await _projection(db, identifier, revision, lock=True)
     return await CorePresetCatalog(SqlPinnedPresetCatalog(db, refresh, projection, identifier, revision)).create(
         name, projection.kind,

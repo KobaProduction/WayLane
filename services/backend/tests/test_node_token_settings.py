@@ -1,4 +1,4 @@
-"""Shared GHCR credentials and Discovery invitation settings on isolated SQLite."""
+"""Shared GHCR credentials and Discovery invitation settings on isolated TimescaleDB."""
 import asyncio
 from datetime import UTC, datetime
 from uuid import UUID
@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.base import Base
 from app.db.models import node_agent_registrations, node_shared_registry_credentials
@@ -18,6 +18,7 @@ from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY
 from app.routers.node_lifecycle_http import queue_node_operation
 from app.routers.node_oci_settings_http import public_registry_list, save_node_registry
 from app.routers.node_registry import create_classic_node
+from tests.database import isolated_engine
 
 IMAGE = GHCR_NODE_REPOSITORY + "@sha256:" + "a" * 64
 
@@ -38,7 +39,7 @@ def test_ghcr_panel_key_is_exchanged_for_scoped_node_and_blaze_grants(tmp_path, 
     fixture = "synthetic-credential-42"
 
     async def run():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/shared.db")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -119,7 +120,7 @@ def test_discovery_rotation_and_settings_are_one_way(tmp_path):
         update_invitation,
     )
     async def run():
-        engine=create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/discovery.db")
+        engine=isolated_engine()
         async with engine.begin() as conn: await conn.run_sync(Base.metadata.create_all)
         factory=async_sessionmaker(engine,expire_on_commit=False)
         request=Request({"type":"http", "method":"POST", "path":"/api/node-control/enroll", "client":("203.0.113.5",1234), "headers":[]})

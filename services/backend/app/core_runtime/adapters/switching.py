@@ -14,7 +14,6 @@ from app.core_configs_catalog.adapters.apply_plan import reject_queued
 from app.core_configs_catalog.adapters.repository import supports_document_assignment
 from app.core_runtime.application import advance_switch, recover_switch
 from app.core_runtime.domain.switch import SwitchFailed, SwitchStep
-from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import SWITCH_RESULTS, core_slot_available, switch_owner
 from app.db.models import node_core_commands as commands
 from app.nats.node_presence import core_progress
@@ -315,7 +314,6 @@ async def add_candidate(db, node, command, payload):
 
 
 async def _locked(db, node, operation):
-    await begin_immediate_if_sqlite(db)
     registration = await runtime._row(db, runtime.registrations, node)
     row = await current(db, node, lock=True)
     if (

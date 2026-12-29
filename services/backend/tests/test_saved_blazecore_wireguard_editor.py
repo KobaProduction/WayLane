@@ -11,7 +11,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
@@ -31,6 +31,7 @@ from app.routers.saved_core_configs import (
     list_saved_wireguard_listeners,
 )
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
+from tests.database import isolated_engine
 
 
 def keys():
@@ -70,7 +71,7 @@ def test_wg_draft_uses_current_native_listener_shape_and_no_server_secret_in_pro
     assert "traffic" not in entry["protocol"]
     assert entry["rules"][0]["action"] == "block"
     assert "10.0.0.0/8" in entry["rules"][0]["conditions"]["ip_cidr"]
-    assert entry["rules"][-1] == {"conditions": {"any_destination": True}, "action": "allow"}
+    assert entry["rules"][-1] == {"conditions": {"any_destination": True}, "action": "block"}
     assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry]).entries == [entry]
     projection = public_wg_listeners([entry])
     assert projection == [{
@@ -172,7 +173,7 @@ def test_saved_wg_editor_is_revisioned_encrypted_and_never_mutates_node(tmp_path
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def exercise():
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wg-editor.db'}")
+        engine = isolated_engine()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)

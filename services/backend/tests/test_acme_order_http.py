@@ -4,12 +4,13 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import Base, get_db
 from app.db.acme import acme_dns_accounts, acme_orders
 from app.routers import acme
 from app.routers.authentication import get_current
+from tests.database import isolated_engine
 
 _REQUEST = {
     "name": "  Test order  ",
@@ -23,7 +24,7 @@ _REQUEST = {
 
 @pytest.mark.asyncio
 async def test_real_acme_orders_are_queued_only_after_commit_with_owner_and_redaction(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'acme-order-http.db'}")
+    engine = isolated_engine()
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
     app.include_router(acme.router)

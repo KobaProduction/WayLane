@@ -15,6 +15,10 @@ _MATCH_KINDS = {"ip_cidr", "domain_keyword", "domain", "domain_suffix", "subdoma
 _COMPOSITE_KINDS = {"all", "any", "not"}
 
 
+def blocked_fallback() -> dict:
+    return {"conditions": {"any_destination": True}, "action": "block"}
+
+
 def _simple_native_action(rule: dict) -> bool:
     action = rule.get("action")
     if action not in {"allow", "block"}:

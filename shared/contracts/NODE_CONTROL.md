@@ -119,20 +119,13 @@ allowed to tear down the control channel. The admin read endpoint
 `billing_authoritative=false`; total byte counters are encoded as decimal
 strings to preserve 64-bit accuracy in JavaScript.
 
-**Quota accounting (explicit application setting):** WayLane Settings → Traffic
-accounting defaults on for initialized settings, persists per Panel in the database, and applies without
-restarting Backend or Node. It is not a deployment variable.
-After accepted live tests of UUID client attribution and authenticated WSS,
+Quota accounting is always active. For Xray,
 each (Node, Subscription) cursor receives a first baseline without back
 billing; subsequent cumulative deltas update `Subscription.used_traffic`
 and the owning `Admin.used_traffic` in one database transaction.
 Idempotent retries, old process epochs and counter resets cannot charge the
 same recorded bytes twice. A quota crossing queues a new desired generation
 inside the same transaction. Any unowned subscription UUID is never billed.
-Each mode transition atomically invalidates all billing baselines, even for
-offline Nodes. The first subsequent report establishes a fresh baseline;
-previously billed usage and diagnostic totals are not reset. Concurrent
-settings changes and accounting transactions serialize on the settings row.
 
 `node_agent_xray_usage_hours` records per-hour observations by UUID
 without a legacy numeric Node ID. Its time bucket represents receipt of
@@ -561,14 +554,12 @@ separate protocol/transport integrations.
   unexpired subject lease. Short subscription cache TTL is not admission;
   the Core enforces leases. The cache key uses the canonical subscription
   UUID and credential digest rather than a legacy numeric identity.
-- Separate `GET/PUT /api/settings/blazecore-traffic-accounting` uses
-  settings.read/update and defaults on for initialized settings. Each
-  switch respects an explicitly saved false. With accounting enabled, only
+- BlazeCore always accounts for traffic. Only
   currently entitled, issued, confirmed-lease subjects are accounted.
   First observations establish a baseline per epoch, repeated cumulative
   samples do not double-charge, and positive deltas are applied atomically
   to technical subscription/admin usage counters with signed-bigint
-  bounds. Setting/profile/group/lifecycle transitions reset the baseline.
+  bounds. Profile/group/lifecycle transitions reset the baseline.
   No back-billing or tariff/entitlement mutation; quota transitions use
   the existing reconciliation path. The native subject totals combine
   managed protocol flows, not a per-listener charging ledger. Do not
@@ -579,9 +570,39 @@ separate protocol/transport integrations.
   with decimal strings. The panel verifies the current granted set, profile,
   receipt, generation and lease before recording deltas. First observations
   establish a baseline. No historical estimates are charged.
+- Managed WireGuard and AmneziaWG grants and renewals require bilateral
+  `blazecore.peer-usage.v1` and a fresh `peer_traffic_ready: true` report
+  with no `peer_usage_gap`. Node checks the running Core again before applying
+  any nonempty snapshot. Empty withdrawals remain possible without the
+  statistics API. The Panel adds `subject_id`
+  (subscription UUID), `device_id` and `peer_id` (32 lowercase hex characters)
+  to managed tunnel peers. One device may have several peers. A peer identifies
+  the device, saved configuration and inbound across key renewals. Node rejects
+  unlabelled grants and requires the Core to advertise `traffic_stats: 1`.
+  Node walks `POST /v1/traffic` detail pages for the observed epoch and runtime
+  generation. Only matching managed WireGuard and AmneziaWG rows measured in
+  inner IP bytes qualify. Proxy traffic keeps its existing accounting path.
+  An acknowledged access report may contain up to 8192 `peer_usage` rows
+  (4096 live peers plus room for a full replacement), within the frame limit,
+  [peer ID, detail ID, cumulative uplink, cumulative downlink], all strings.
+  The three numeric fields are canonical unsigned decimal strings. A failed
+  walk sets `peer_usage_gap` instead of sending partial counters.
+  The Panel verifies the session, receipt, lease, epoch and applied profile.
+  A newly labelled series starts at zero because the Core creates it on first
+  traffic. Further reports advance a durable Node/epoch/detail checkpoint.
+  Replays and decreases add no traffic. A withdrawal can carry a final reading
+  for a removed peer. Node retains the labels until it sends a complete
+  report for that lease. A device label includes its immutable registration
+  time, so reusing a database ID cannot transfer traffic between registrations.
+  When migrating an installation with accounting previously disabled, the first
+  verified snapshot for each existing Node establishes baselines even for
+  previously unseen details. A gap does not consume this reset. Existing
+  cursors that missed that snapshot rebase when they next appear.
+  The Panel verifies scoped proxy grants before applying any peer charge from
+  the same report. It commits quotas, peer hours and Node totals before signaling
+  presence subscribers. Crashes can lose bytes since the last observation.
 - The Node detail BlazeCore tab supplies explicit deploy/stop, TLS profile,
-  group opt-in, revision/status and paginated usage. Traffic Accounting
-  settings expose the independent switch with an explicit confirmation.
+  group opt-in, revision/status and paginated usage.
   RU/EN/FA/ZH translations are included.
 
 These profile, export, UI and accounting changes are local implementation,
@@ -591,7 +612,7 @@ migration. Required integrated gates: Backend/Go/Frontend suites, actual
 Agent-owned container lifecycle/mount ownership, live WSS, end-to-end
 VLESS/VMess/Trojan client traffic, certificate rotation, subscription
 formats, lease expiry/restart, billing reconciliation and browser/RBAC
-acceptance. Keep public access and accounting disabled until these pass.
+acceptance. Keep public access disabled until these pass.
 Upstream contract: [BlazeCore #16](https://github.com/ArthurKoba/BlazeCore/issues/16)
 and [Local Management API](https://github.com/ArthurKoba/BlazeCore/blob/stable-0.1.3/docs/src/content/docs/operations/management-api.md).
 

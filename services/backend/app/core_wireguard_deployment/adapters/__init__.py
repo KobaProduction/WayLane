@@ -1,8 +1,7 @@
 from collections.abc import AsyncIterator
-from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED
 from uuid import UUID
 
-from sqlalchemy import false, func, select, text, update
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core_configs_catalog.adapters.wireguard_inventory import deployed_interfaces
@@ -27,9 +26,6 @@ def is_wireguard_write_conflict(error: BaseException) -> bool:
         return False
     original = error.orig
     if (getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)) in {"55P03", "40001", "40P01"}:
-        return True
-    sqlite_code = getattr(original, "sqlite_errorcode", None)
-    if sqlite_code is not None and (sqlite_code & 255) in {SQLITE_BUSY, SQLITE_LOCKED}:
         return True
     first = original.args[0] if original.args else None
     return isinstance(first, int) and first in {1205, 1213, 3572}
@@ -69,12 +65,6 @@ class SqlWireGuardSubnetInventory:
         await self._lock_inventory(self.db.get_bind().dialect.name)
 
     async def _lock_inventory(self, dialect: str) -> None:
-        if dialect == "sqlite":
-            # Zero rows change, but this promotes the current transaction to a writer.
-            # Do not rollback authorization/admission reads and begin again.
-            table = CoreConfig.__table__
-            await self.db.execute(update(table).where(false()).values(id=table.c.id))
-            return
         if dialect == "postgresql":
             await _bound_postgres_lock_wait(self.db)
         elif dialect not in {"mysql", "mariadb"}:

@@ -27,11 +27,43 @@ func testPeerKeys(t *testing.T) (string, string) {
 	return base64.StdEncoding.EncodeToString(key.Bytes()), base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 }
 
+func TestRetiredPeerAtFullCapacity(t *testing.T) {
+	active := make([]blazePeer, 4096)
+	for i := range active {
+		active[i] = blazePeer{peerLabels: peerLabels{Peer: fmt.Sprintf("%032x", i+1)}, Expires: 20}
+	}
+	previous := append([]blazePeer(nil), active...)
+	previous[0].Peer = fmt.Sprintf("%032x", 4097)
+	retired := retiredTrafficLabels(previous, active, 10)
+	if len(retired) != 1 || retired[0].Peer != previous[0].Peer {
+		t.Fatal("full replacement discarded the final reading")
+	}
+}
+
+func TestRetiredPeerSurvivesIncompleteOrSupersededReport(t *testing.T) {
+	previous := []blazePeer{{peerLabels: peerLabels{Peer: "peer"}, Inbound: "wg", Public: "public", Expires: 20}}
+	retired := retiredTrafficLabels(previous, nil, 10)
+	retired = retiredTrafficLabels(retired, nil, 15)
+	if len(retired) != 1 || retired[0].Public != "" || len(retiredTrafficLabels(retired, nil, 20)) != 0 {
+		t.Fatal("pending usage must retain only unexpired identity labels")
+	}
+	driver := &blazeCoreDriver{peers: &livePeerSet{syncID: "current", retired: retired}}
+	driver.peerUsageSent(map[string]any{"peer_sync_id": "current", "peer_usage_gap": true})
+	driver.peerUsageSent(map[string]any{"peer_sync_id": "previous", "peer_usage": []any{}})
+	if len(driver.peers.retired) != 1 {
+		t.Fatal("final reading lost")
+	}
+	driver.peerUsageSent(map[string]any{"peer_sync_id": "current", "peer_usage": []any{}})
+	if len(driver.peers.retired) != 0 {
+		t.Fatal("delivered reading retained")
+	}
+}
+
 func TestBlazePeerOverlayRejectsUnownedRoutes(t *testing.T) {
 	_, public := testPeerKeys(t)
 	_, manual := testPeerKeys(t)
 	base := []byte(fmt.Sprintf(`{"version":1,"inbounds":{"a":{"listen":"127.0.0.1:51820","protocol":{"type":"wireguard","addresses":["10.77.0.1/16"],"peers":[{"public_key":"%s","allowed_ips":["10.77.0.2/32"]}]}}}}`, manual))
-	valid := blazePeer{"a", public, []string{"10.77.0.3/32"}, time.Now().Unix() + 60}
+	valid := blazePeer{peerLabels{}, "a", public, []string{"10.77.0.3/32"}, time.Now().Unix() + 60}
 	if _, err := peerCandidate(base, []blazePeer{valid}); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +88,7 @@ func TestBlazePeerOverlayRejectsUnownedRoutes(t *testing.T) {
 func TestBlazePeerOverlayAtomicFragments(t *testing.T) {
 	now := time.Now()
 	_, public := testPeerKeys(t)
-	peer := blazePeer{"wg", public, []string{"10.77.0.2/32"}, now.Unix() + 60}
+	peer := blazePeer{peerLabels{}, "wg", public, []string{"10.77.0.2/32"}, now.Unix() + 60}
 	frame := func(part int, id string, size int) *controlEnvelope {
 		t.Helper()
 		records := make([]blazePeer, size)
@@ -192,7 +224,7 @@ func peerClient(t *testing.T, dir, tag string, port int, server string, awg map[
 	cfg := filepath.Join(dir, tag+".json")
 	peerDoc(t, cfg, doc)
 	peerProcess(t, cfg)
-	return blazePeer{tag, public, []string{ip}, time.Now().Unix() + 75}, path
+	return blazePeer{peerLabels{}, tag, public, []string{ip}, time.Now().Unix() + 75}, path
 }
 
 func peerEcho(path string, port int, wait time.Duration) (net.Conn, error) {
@@ -244,11 +276,11 @@ func exercisePartialPeerSync(t *testing.T, d *blazeCoreDriver, m blazeManagement
 	_, external := testPeerKeys(t)
 	_, conflicting := testPeerKeys(t)
 	ips := []string{"10.78.0.5/32"}
-	_, err = m.peerState(ctx, rt, id, &peerDelta{peerVersion: snap.peerVersion, Upsert: []peerEntry{{external, ips}}})
+	_, err = m.peerState(ctx, rt, id, &peerDelta{peerVersion: snap.peerVersion, Upsert: []peerEntry{{Public: external, Addresses: ips}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append(keep, blazePeer{"blue", conflicting, ips, time.Now().Unix() + 60})
+	want := append(keep, blazePeer{peerLabels{}, "blue", conflicting, ips, time.Now().Unix() + 60})
 	err = d.syncHotPeers(ctx, base, m, rt, active, want)
 	if !errors.Is(err, errPeerWriteConflict) {
 		t.Fatal("expected scoped route conflict", err)
@@ -409,6 +441,19 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 	if err != nil || !hot {
 		t.Fatal("missing peer API", err)
 	}
+	traffic, err := m.supportsPeerTraffic(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !traffic {
+		if err := d.reconcilePeers(ctx, 1, &blazePeerSync{Epoch: rt.Epoch, Generation: strconv.FormatUint(*rt.Generation, 10), Revision: "1", Peers: peers}); err == nil {
+			t.Fatal("unmetered core accepted peers")
+		}
+		return
+	}
+	for i := range peers {
+		peers[i].peerLabels = peerLabels{testSubjectA, fmt.Sprintf("%032x", i+1), fmt.Sprintf("%032x", i+11)}
+	}
 	// Lose the Node after both scoped writes and before the durable receipt.
 	if err := d.syncHotPeers(ctx, base, m, rt, recovered, peers); err != nil {
 		t.Fatal(err)
@@ -491,6 +536,21 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 		}
 		defer c.Close()
 		existing = append(existing, c)
+	}
+	if traffic {
+		_, report, err := d.ReadAccess(ctx)
+		samples, _ := report["peer_usage"].([]any)
+		if err != nil || len(samples) != len(peers) {
+			rows, readErr := m.peerUsage(ctx, rt, peers)
+			t.Fatalf("expected all peer counters: %v %v %v", err, readErr, rows)
+		}
+		t.Logf("verified %d bidirectional peer counters", len(samples))
+		for _, sample := range samples {
+			row := sample.([]any)
+			if row[2] == "0" || row[3] == "0" {
+				t.Fatalf("missing traffic: %v", row)
+			}
+		}
 	}
 	exercisePartialPeerSync(t, d, m, rt, peers[1:])
 	if c, err := peerEcho(paths[0], port, time.Second); err == nil {
