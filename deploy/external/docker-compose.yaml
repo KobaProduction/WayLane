@@ -6,7 +6,13 @@ services:
       context: ../../services/backend
       dockerfile: Dockerfile
     restart: unless-stopped
-    entrypoint: ["/code/.venv/bin/python", "/code/compose_db_entrypoint.py"]
+    # Coolify also parses this file during build, before it supplies runtime secrets.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        : "$${WAYLANE_TLS_SECRET_KEY:?WAYLANE_TLS_SECRET_KEY is required at runtime}"
+        exec /code/.venv/bin/python /code/compose_db_entrypoint.py
     environment:
       POSTGRES_USERNAME: ${POSTGRES_USERNAME:-}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
@@ -15,7 +21,9 @@ services:
       POSTGRES_PORT: ${POSTGRES_PORT:-5432}
       POSTGRES_MIGRATION_HOST: ${POSTGRES_MIGRATION_HOST:-postgres}
       POSTGRES_AUTO_CREATE_DB: "false"
-      WAYLANE_TLS_SECRET_KEY: ${WAYLANE_TLS_SECRET_KEY:?}
+      WAYLANE_TLS_SECRET_KEY: ${WAYLANE_TLS_SECRET_KEY:-}
+      WAYLANE_VALKEY_HOST: ${WAYLANE_VALKEY_HOST:-}
+      WAYLANE_VALKEY_PASSWORD: ${WAYLANE_VALKEY_PASSWORD:-}
       WAYLANE_PASARGUARD_MIGRATIONS_FILE: ${WAYLANE_PASARGUARD_MIGRATIONS_FILE:-}
       WAYLANE_PASARGUARD_MIGRATION_PUBLIC_KEY: ${WAYLANE_PASARGUARD_MIGRATION_PUBLIC_KEY:-}
       ROLE: all-in-one
