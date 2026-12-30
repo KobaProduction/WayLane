@@ -107,15 +107,24 @@ def _ready(row, now: float) -> bool:
     )
 
 
+async def _device_reservations(db: AsyncSession, nodes: set[str]) -> dict[tuple[str, str], list[str]]:
+    reservations = {}
+    if nodes:
+        query = select(imported.c.node_uuid, imported.c.inbound_tag, imported.c.routes).where(imported.c.node_uuid.in_(nodes))
+        for peer in await db.execute(query.order_by(imported.c.device_id)):
+            reservations.setdefault((peer.node_uuid, peer.inbound_tag), []).extend(peer.routes)
+    return reservations
+
+
 async def deployed_interfaces(db: AsyncSession, *, reserve: bool = False) -> list[dict]:
     query = _inventory_query()
     if reserve and db.get_bind().dialect.name in {"mysql", "mariadb"}:
         query = query.with_for_update(read=True)
     interfaces = []
-    reservations = {}
-    for peer in await db.execute(select(imported.c.node_uuid, imported.c.inbound_tag, imported.c.routes)):
-        reservations.setdefault((peer.node_uuid, peer.inbound_tag), []).extend(peer.routes)
-    for row in await db.execute(query):
+    # Pool reservation reads only interface ranges. Device allocation also needs occupied addresses.
+    listeners = list(await db.execute(query))
+    reservations = {} if reserve else await _device_reservations(db, {row.node_uuid for row in listeners})
+    for row in listeners:
         ready = _ready(row, datetime.now(UTC).timestamp())
         for entry in await _row_interfaces(db, row, reserve):
             valid = len(entry["address"]) <= MAX_PEER_ROUTES
