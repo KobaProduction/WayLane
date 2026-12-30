@@ -174,7 +174,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and run isolated backend plus PostgreSQL and PgBouncer
         run: docker compose -f deploy/backend-postgres/docker-compose.yaml up -d --build --wait --wait-timeout 240
-      - name: Exercise backend through session pooler
+      - name: Exercise backend through transaction pooler
         run: |
           set -euo pipefail
           curl --fail --retry 5 --retry-delay 3 http://127.0.0.1:8000/health
@@ -186,7 +186,7 @@ jobs:
           async def check():
               connection = await asyncpg.connect(
                   host="database",
-                  port=5432,
+                  port=6432,
                   user=os.environ["POSTGRES_USER"],
                   password=os.environ["POSTGRES_PASSWORD"],
                   database=os.environ["POSTGRES_DB"],

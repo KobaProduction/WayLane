@@ -24,7 +24,7 @@ CREDENTIALS = owner_credentials(RUNTIME)
 
 if os.environ.get("WAYLANE_LOCAL_DEV_BOOTSTRAP") != "yes":
     raise SystemExit("WayLane local database bootstrap must be explicitly enabled")
-if os.environ.get("SQLALCHEMY_DATABASE_URL") != local_dsn():
+if os.environ.get("SQLALCHEMY_DATABASE_URL") != local_dsn(direct=True):
     raise SystemExit("Refusing nonlocal WayLane database URL")
 if (RUNTIME.parent.is_symlink() or RUNTIME.is_symlink()
         or DATABASE.is_symlink() or CREDENTIALS.is_symlink()):

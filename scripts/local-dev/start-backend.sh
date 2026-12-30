@@ -13,14 +13,15 @@ RUNTIME="$ROOT/.runtime/local-dev"
 umask 077
 cd "$ROOT/services/backend"
 SQLALCHEMY_DATABASE_URL="$(PYTHONPATH="$ROOT/scripts/local-dev" .venv/bin/python -c 'from timescaledb import local_dsn; print(local_dsn())')"
-export SQLALCHEMY_DATABASE_URL
+SQLALCHEMY_MIGRATION_DATABASE_URL="$(PYTHONPATH="$ROOT/scripts/local-dev" .venv/bin/python -c 'from timescaledb import local_dsn; print(local_dsn(direct=True))')"
+export SQLALCHEMY_DATABASE_URL SQLALCHEMY_MIGRATION_DATABASE_URL
 export NATS_ENABLED=false
 export TESTING=false
 export ROLE=all-in-one
 export UVICORN_WORKERS=1
 export DOCS=true
 export OTEL_SDK_DISABLED=true
-WAYLANE_LOCAL_DEV_BOOTSTRAP=yes PYTHONPATH=. .venv/bin/python "$ROOT/scripts/local-dev/bootstrap.py"
+SQLALCHEMY_DATABASE_URL="$SQLALCHEMY_MIGRATION_DATABASE_URL" WAYLANE_LOCAL_DEV_BOOTSTRAP=yes PYTHONPATH=. .venv/bin/python "$ROOT/scripts/local-dev/bootstrap.py"
 # Local-only synthetic Fernet vault, separate from every Coolify/production key.
 # It remains in the ignored isolated fixture, never in Git or command output.
 VAULT_FILE="$RUNTIME/vault.key"

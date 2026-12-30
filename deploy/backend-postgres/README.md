@@ -15,11 +15,11 @@ required nonempty/secret, `POSTGRES_DATABASE` default `waylane`.
 Required+default username UI semantics still require Coolify parser acceptance;
 approval of secret storage scope is pending.
 
-PgBouncer owns `database:5432` on the internal `database` network.
+PgBouncer owns `database:6432` on the internal `database` network.
 PostgreSQL owns `postgres:5432` on that same network. Only backend is attached
 to application traffic, and its host listener is loopback-only for generic
 Compose. Alembic migrations use `postgres:5432` directly, while application requests
-use `database:5432` through PgBouncer. PgBouncer session pooling and
+use `database:6432` through PgBouncer. PgBouncer transaction pooling and
 SCRAM auth use the existing PostgreSQL
 login, no new key. No database or pooler host ports are exposed.
 

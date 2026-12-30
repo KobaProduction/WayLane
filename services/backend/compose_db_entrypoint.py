@@ -24,11 +24,10 @@ def resolved_database_name() -> str:
     )
 
 
-def _postgres_port() -> int:
-    """Use the same explicit PostgreSQL port for runtime and migrations."""
-    value = os.getenv("POSTGRES_PORT", "5432")
+def _postgres_port(setting: str = "POSTGRES_PORT", default: int = 5432) -> int:
+    value = os.getenv(setting, str(default))
     if not value.isdecimal() or not 1 <= int(value) <= 65535:
-        raise SystemExit("POSTGRES_PORT must be an integer between 1 and 65535")
+        raise SystemExit(f"{setting} must be an integer between 1 and 65535")
     return int(value)
 
 
@@ -64,18 +63,20 @@ def configure_database_url_from_components() -> None:
     )
     port = _postgres_port()
 
-    def build_dsn(hostname: str) -> str:
+    migration_port = _postgres_port("POSTGRES_MIGRATION_PORT", port if migration_host == host else 5432)
+
+    def build_dsn(hostname: str, endpoint_port: int) -> str:
         return URL.create(
             "postgresql+asyncpg",
             username=username,
             password=password,
             host=hostname,
-            port=port,
+            port=endpoint_port,
             database=database,
         ).render_as_string(hide_password=False)
 
-    os.environ["SQLALCHEMY_DATABASE_URL"] = build_dsn(host)
-    os.environ["SQLALCHEMY_MIGRATION_DATABASE_URL"] = build_dsn(migration_host)
+    os.environ["SQLALCHEMY_DATABASE_URL"] = build_dsn(host, port)
+    os.environ["SQLALCHEMY_MIGRATION_DATABASE_URL"] = build_dsn(migration_host, migration_port)
 
 
 async def ensure_database_exists() -> None:
@@ -89,7 +90,7 @@ async def ensure_database_exists() -> None:
     # Use PostgreSQL directly for DDL; the normal application DSN uses PgBouncer.
     connection = await asyncpg.connect(
         host=_postgres_host(os.getenv("POSTGRES_MIGRATION_HOST") or "postgres", "POSTGRES_MIGRATION_HOST"),
-        port=_postgres_port(),
+        port=_postgres_port("POSTGRES_MIGRATION_PORT"),
         user=username,
         password=password,
         database="postgres",

@@ -62,8 +62,9 @@ def _compose(*args: str, capture=False) -> str:
     return result.stdout.strip() if capture else ""
 
 
-def local_dsn() -> str:
-    address = _compose("port", "database", "5432", capture=True)
+def local_dsn(*, direct: bool = False) -> str:
+    endpoint = ("database", "5432") if direct else ("pgbouncer", "6432")
+    address = _compose("port", *endpoint, capture=True)
     match = re.fullmatch(r"127[.]0[.]0[.]1:([1-9][0-9]{3,4})", address)
     if not match or not 1024 <= int(match[1]) <= 65535:
         raise RuntimeError("Unexpected TimescaleDB port binding")
@@ -71,7 +72,8 @@ def local_dsn() -> str:
 
 
 def database(action: str) -> None:
-    args = {"start": ["up", "-d", "--wait", "--no-recreate", "database"], "stop": ["stop", "database"], "status": ["ps", "database"]}
+    services = ["database", "pgbouncer"]
+    args = {"start": ["up", "-d", "--wait", *services], "stop": ["stop", *services], "status": ["ps", *services]}
     _compose(*args[action])
 
 

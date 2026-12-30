@@ -9,6 +9,25 @@ services:
       POSTGRES_USER: ${POSTGRES_USERNAME:-waylane}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DATABASE:-waylane}
+  waylane-pgbouncer:
+    extends:
+      file: docker-compose.yaml
+      service: waylane-pgbouncer
+    environment:
+      DB_HOST: waylane-postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USERNAME:-waylane}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: ${POSTGRES_DATABASE:-waylane}
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: ${PG_MAX_CLIENT_CONN:-600}
+      DEFAULT_POOL_SIZE: ${PG_DEFAULT_POOL_SIZE:-50}
+      RESERVE_POOL_SIZE: ${PG_RESERVE_POOL_SIZE:-25}
+      MAX_PREPARED_STATEMENTS: "200"
+      AUTH_TYPE: scram-sha-256
+      LOG_CONNECTIONS: "0"
+      LOG_DISCONNECTIONS: "0"
   waylane-valkey:
     extends:
       file: docker-compose.yaml

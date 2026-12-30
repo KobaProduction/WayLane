@@ -40,6 +40,7 @@ def test_external_compose_contains_only_api_ui_with_external_network_and_existin
         "POSTGRES_HOST",
         "POSTGRES_PORT",
         "POSTGRES_MIGRATION_HOST",
+        "POSTGRES_MIGRATION_PORT",
         "EXTERNAL_NETWORK_NAME",
         "OTLP_ENDPOINT",
         "OTLP_BEARER_TOKEN",
@@ -59,12 +60,13 @@ def test_host_port_endpoints_produce_separate_encoded_urls(monkeypatch):
     monkeypatch.setenv("POSTGRES_HOST", "database")
     monkeypatch.setenv("POSTGRES_PORT", "6432")
     monkeypatch.setenv("POSTGRES_MIGRATION_HOST", "postgres")
+    monkeypatch.delenv("POSTGRES_MIGRATION_PORT", raising=False)
     module = load_entrypoint()
     module.configure_database_url_from_components()
     normal = make_url(module.os.environ["SQLALCHEMY_DATABASE_URL"])
     migration = make_url(module.os.environ["SQLALCHEMY_MIGRATION_DATABASE_URL"])
     assert (normal.host, normal.port) == ("database", 6432)
-    assert (migration.host, migration.port) == ("postgres", 6432)
+    assert (migration.host, migration.port) == ("postgres", 5432)
     for url in (normal, migration):
         assert url.username == "waylane_login"
         assert url.password == "pass:@/#!+%&"
@@ -105,6 +107,9 @@ def test_invalid_postgres_port_rejected(monkeypatch, port):
     monkeypatch.setenv("POSTGRES_PORT", port)
     with pytest.raises(SystemExit, match="POSTGRES_PORT"):
         load_entrypoint()._postgres_port()
+    monkeypatch.setenv("POSTGRES_MIGRATION_PORT", port)
+    with pytest.raises(SystemExit, match="POSTGRES_MIGRATION_PORT"):
+        load_entrypoint()._postgres_port("POSTGRES_MIGRATION_PORT")
 
 
 def test_missing_database_credentials_fails_closed(monkeypatch):

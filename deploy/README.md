@@ -77,7 +77,18 @@ external client connectivity, routing and firewall rules are accepted.
 
 ## Dependency isolation
 
-TimescaleDB on PostgreSQL 17 owns `postgres-data`. Valkey 8.1 owns `valkey-data` and serves
+TimescaleDB on PostgreSQL 17 owns `postgres-data`. The API and scheduler use
+`waylane-pgbouncer:6432` with transaction pooling and SCRAM. Alembic and
+maintenance use `waylane-postgres:5432` directly. Both use the same credentials.
+Deploy Dependencies first, verify the pool health check, then deploy Backend.
+For an external panel, set `POSTGRES_HOST=waylane-pgbouncer`,
+`POSTGRES_PORT=6432`, `POSTGRES_MIGRATION_HOST=waylane-postgres` and
+`POSTGRES_MIGRATION_PORT=5432` on its isolated network.
+The default client, pool and reserve limits are 600, 50 and 25.
+PostgreSQL defaults to 400 connections, 512 MB shared buffers, 16 MB work memory
+and 1 GB of shared memory. Adjust these budgets for the host if needed.
+
+Valkey 8.1 owns `valkey-data` and serves
 the shared Xray and BlazeCore inventories on `waylane-valkey:6379`. Set the
 same protected `WAYLANE_VALKEY_PASSWORD` in Dependencies and Backend. Use a
 different secret per environment. Both services stay on the private network.
@@ -90,7 +101,7 @@ cross-resource `depends_on`; deploy and validate the dependency first.
 
 Select the same **real predefined Docker network** for all three Coolify
 resources and enable *Connect To Predefined Network* on each resource.
-Verify that `waylane-postgres:5432` and `waylane-valkey:6379` respond from Backend and
+Verify that `waylane-pgbouncer:6432`, `waylane-postgres:5432` and `waylane-valkey:6379` respond from Backend and
 `waylane-api:8000` resolves from Frontend, rather than assuming a
 Destination label creates a network connection. Do not publish the database
 or API host port. Only Frontend owns a Coolify-managed HTTP(S) route:

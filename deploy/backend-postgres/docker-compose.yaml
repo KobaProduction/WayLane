@@ -1,10 +1,20 @@
-# Standalone backend with owned PostgreSQL and private session-mode PgBouncer.
+# Standalone backend with owned PostgreSQL and private transaction-mode PgBouncer.
 # NO frontend and NO VPN node: a single three-container deployment resource.
 name: waylane-backend-postgres
 services:
   postgres:
     image: timescale/timescaledb:2.32.3-pg17@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764
-    command: ["postgres", "-c", "shared_preload_libraries=timescaledb"]
+    shm_size: ${PG_SHM_SIZE:-1gb}
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=timescaledb
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-400}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-512MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-16MB}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USERNAME:-waylane}
@@ -36,7 +46,7 @@ services:
       database:
         aliases: [database]
     healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; c=socket.socket(); c.settimeout(2); assert c.connect_ex(('127.0.0.1', 5432)) == 0; c.close()"]
+      test: ["CMD", "python3", "-c", "import socket; c=socket.socket(); c.settimeout(2); assert c.connect_ex(('127.0.0.1', 6432)) == 0; c.close()"]
       interval: 10s
       timeout: 4s
       retries: 10
@@ -53,7 +63,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DATABASE:-waylane}
       POSTGRES_HOST: database
-      POSTGRES_PORT: "5432"
+      POSTGRES_PORT: "6432"
+      POSTGRES_MIGRATION_PORT: "5432"
       POSTGRES_MIGRATION_HOST: postgres
       ROLE: all-in-one
       UVICORN_HOST: backend

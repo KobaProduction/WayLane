@@ -1,5 +1,5 @@
 # External WayLane runtime: only API and UI. No local PostgreSQL or PgBouncer.
-# Reuse an existing isolated network and its existing database:5432 alias.
+# Reuse an existing isolated network and its existing database:6432 alias.
 services:
   backend:
     build:
@@ -18,7 +18,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DATABASE: ${POSTGRES_DATABASE:-waylane}
       POSTGRES_HOST: ${POSTGRES_HOST:-database}
-      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_PORT: ${POSTGRES_PORT:-6432}
+      POSTGRES_MIGRATION_PORT: ${POSTGRES_MIGRATION_PORT:-5432}
       POSTGRES_MIGRATION_HOST: ${POSTGRES_MIGRATION_HOST:-postgres}
       POSTGRES_AUTO_CREATE_DB: "false"
       WAYLANE_TLS_SECRET_KEY: ${WAYLANE_TLS_SECRET_KEY:-}

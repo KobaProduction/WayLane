@@ -38,7 +38,7 @@ def test_bundled_stack_requires_credentials_and_uses_persistent_private_db():
     assert "ports" not in pool
     assert pool["user"] == "10001:10001"
     assert services["backend"]["environment"]["POSTGRES_HOST"] == "database"
-    assert services["backend"]["environment"]["POSTGRES_PORT"] == "5432"
+    assert services["backend"]["environment"]["POSTGRES_PORT"] == "6432"
     assert services["backend"]["environment"]["POSTGRES_MIGRATION_HOST"] == "postgres"
     assert "postgres" not in services["backend"]["depends_on"]
     assert services["backend"]["depends_on"]["pgbouncer"]["condition"] == "service_healthy"
@@ -112,7 +112,9 @@ def test_split_apps_do_not_bundle_postgres_or_other_service():
     api = backend["services"]["waylane-api"]
     environment = api["environment"]
     assert environment["POSTGRES_PASSWORD"] == "${POSTGRES_PASSWORD:?}"
-    assert environment["POSTGRES_HOST"] == "waylane-postgres"
+    assert environment["POSTGRES_HOST"] == "waylane-pgbouncer"
+    assert environment["POSTGRES_PORT"] == "6432"
+    assert environment["POSTGRES_MIGRATION_PORT"] == "5432"
     assert environment["POSTGRES_MIGRATION_HOST"] == "waylane-postgres"
     assert environment["POSTGRES_AUTO_CREATE_DB"] == "false"
     assert environment["UVICORN_HOST"] == "0.0.0.0"
@@ -255,7 +257,7 @@ def test_managed_backend_pooler_is_private_and_shares_only_approved_credentials(
     assert "ports" not in services["pgbouncer"]
     assert services["pgbouncer"]["networks"]["database"]["aliases"] == ["database"]
     assert services["backend"]["environment"]["POSTGRES_HOST"] == "database"
-    assert services["backend"]["environment"]["POSTGRES_PORT"] == "5432"
+    assert services["backend"]["environment"]["POSTGRES_PORT"] == "6432"
     assert services["backend"]["environment"]["POSTGRES_MIGRATION_HOST"] == "postgres"
     assert services["backend"]["ports"] == ["127.0.0.1:8000:8000"]
     assert services["postgres"]["volumes"] == ["postgres_data:/var/lib/postgresql/data"]
@@ -297,11 +299,11 @@ def test_node_is_an_independent_wss_deployment_with_no_old_compose():
     assert not (ROOT / "services/node/docker-compose.yaml").exists()
 
 
-def test_pgbouncer_config_is_session_pooling_scram_and_never_trust_auth():
+def test_pgbouncer_config_is_transaction_pooling_scram_and_never_trust_auth():
     source = (ROOT / "deploy/compose/pgbouncer/start.py").read_text()
     assert "auth_type = scram-sha-256" in source
-    assert "pool_mode = session" in source
-    assert "listen_port = 5432" in source
+    assert "pool_mode = transaction" in source
+    assert "listen_port = 6432" in source
     assert "host=postgres port=5432" in source
     assert "os.chmod(auth_file, 0o600)" in source
     assert "password" in source

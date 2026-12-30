@@ -109,7 +109,9 @@ class LocalLauncherTests(unittest.TestCase):
         with (patch.object(timescaledb, "_compose", return_value="127.0.0.1:49152") as compose,
               patch.object(timescaledb, "_password", return_value="fixture")):
             self.assertIn("@127.0.0.1:49152/", timescaledb.local_dsn())
-            compose.assert_called_once_with("port", "database", "5432", capture=True)
+            compose.assert_called_once_with("port", "pgbouncer", "6432", capture=True)
+            timescaledb.local_dsn(direct=True)
+            compose.assert_called_with("port", "database", "5432", capture=True)
             for unsafe in ("0.0.0.0:55432", "127.0.0.1:80", "127.0.0.1:65536"):
                 compose.return_value = unsafe
                 with self.assertRaises(RuntimeError):

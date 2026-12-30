@@ -3,7 +3,17 @@
 services:
   waylane-postgres:
     image: timescale/timescaledb:2.32.3-pg17@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764
-    command: ["postgres", "-c", "shared_preload_libraries=timescaledb"]
+    shm_size: ${PG_SHM_SIZE:-1gb}
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=timescaledb
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-400}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-512MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-16MB}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USERNAME:-waylane}
@@ -19,6 +29,36 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+
+  waylane-pgbouncer:
+    image: edoburu/pgbouncer:v1.25.2-p0@sha256:7d7a27d9e90985cab5cf42256f5c13a3120baa4b055b69df37beb272b89b2340
+    restart: unless-stopped
+    environment:
+      DB_HOST: waylane-postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USERNAME:-waylane}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: ${POSTGRES_DATABASE:-waylane}
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: ${PG_MAX_CLIENT_CONN:-600}
+      DEFAULT_POOL_SIZE: ${PG_DEFAULT_POOL_SIZE:-50}
+      RESERVE_POOL_SIZE: ${PG_RESERVE_POOL_SIZE:-25}
+      MAX_PREPARED_STATEMENTS: "200"
+      AUTH_TYPE: scram-sha-256
+      LOG_CONNECTIONS: "0"
+      LOG_DISCONNECTIONS: "0"
+    expose:
+      - "6432"
+    depends_on:
+      waylane-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$$DB_PASSWORD" psql -X -h 127.0.0.1 -p 6432 -U "$$DB_USER" -d "$$DB_NAME" -c "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   waylane-valkey:
     image: valkey/valkey:8.1-alpine

@@ -46,7 +46,7 @@ def test_pooler_auth_file_escapes_credentials_and_restricts_file_mode(tmp_path, 
     secret = 'fake"pass:@/£'
     auth, config = run_bootstrap(tmp_path, monkeypatch, user, secret, "test")
     assert auth == '"my""admin" "fake""pass:@/£"\n'
-    assert "pool_mode = session" in config
+    assert "pool_mode = transaction" in config
     assert "auth_type = scram-sha-256" in config
 
 

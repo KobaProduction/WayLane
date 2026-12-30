@@ -24,7 +24,7 @@ PostgreSQL image's `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`.
 Changing their values after initializing a persistent PostgreSQL data volume
 does not change existing database credentials or data.
 
-The backend uses `database:5432` (PgBouncer) at runtime and
+The backend uses `database:6432` (PgBouncer) at runtime and
 `postgres:5432` (direct PostgreSQL) for Alembic. Its entrypoint constructs
 percent-escaped `SQLALCHEMY_DATABASE_URL` and
 `SQLALCHEMY_MIGRATION_DATABASE_URL`; only the migration connection is used
@@ -57,13 +57,13 @@ Alembic. Both connections share the same port by default.
 | `POSTGRES_PASSWORD` | empty | Protected PostgreSQL password |
 | `POSTGRES_DATABASE` | `waylane` | Logical database name |
 | `POSTGRES_HOST` | `database` | Runtime hostname, typically PgBouncer |
-| `POSTGRES_PORT` | `5432` | Port for both runtime and migrations |
+| `POSTGRES_PORT` | `6432` | PgBouncer runtime port |
+| `POSTGRES_MIGRATION_PORT` | `5432` | Direct TimescaleDB port for Alembic |
 | `POSTGRES_MIGRATION_HOST` | `postgres` | Direct PostgreSQL hostname for migrations |
 
 **No operator-facing URLs** are used. Both full SQLAlchemy DSNs are built
 internally using the same credentials, database and port. For installations
-without PgBouncer, set `POSTGRES_MIGRATION_HOST` to the same value as
-`POSTGRES_HOST`. If the migration hostname is empty in the backend, it
+without PgBouncer, set both host fields to the database host and both port fields to its direct port. If the migration hostname is empty in the backend, it
 falls back to the runtime hostname; the external Compose defaults to
 `postgres` for the PgBouncer scenario.
 
@@ -80,7 +80,8 @@ POSTGRES_USERNAME={{environment.WAYLANE_POSTGRES_USERNAME}}
 POSTGRES_PASSWORD={{environment.WAYLANE_POSTGRES_PASSWORD}}
 POSTGRES_DATABASE=waylane
 POSTGRES_HOST=database
-POSTGRES_PORT=5432
+POSTGRES_PORT=6432
+POSTGRES_MIGRATION_PORT=5432
 POSTGRES_MIGRATION_HOST=postgres
 ```
 

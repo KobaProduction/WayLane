@@ -19,8 +19,8 @@ def compose(path: str) -> dict:
 def test_postgres_and_valkey_are_independent_and_never_host_published():
     base = compose("deploy/dependencies/docker-compose.yaml")
     adapter = compose("deploy/dependencies/docker-compose.coolify.yaml")
-    assert set(base["services"]) == {"waylane-postgres", "waylane-valkey"}
-    assert set(adapter["services"]) == {"waylane-postgres", "waylane-valkey"}
+    assert set(base["services"]) == {"waylane-postgres", "waylane-pgbouncer", "waylane-valkey"}
+    assert set(adapter["services"]) == {"waylane-postgres", "waylane-pgbouncer", "waylane-valkey"}
     service = base["services"]["waylane-postgres"]
     assert service["image"].startswith("timescale/timescaledb:2.32.3-pg17@sha256:")
     assert service["environment"] == {
@@ -38,6 +38,19 @@ def test_postgres_and_valkey_are_independent_and_never_host_published():
     }
     assert adapter["services"]["waylane-postgres"]["environment"] == service["environment"]
     assert "x-watch-path-coolify" not in adapter
+    assert service["shm_size"] == "${PG_SHM_SIZE:-1gb}"
+    pool = base["services"]["waylane-pgbouncer"]
+    assert pool["depends_on"]["waylane-postgres"]["condition"] == "service_healthy"
+    assert pool["expose"] == ["6432"] and "ports" not in pool
+    env = pool["environment"]
+    assert env == adapter["services"]["waylane-pgbouncer"]["environment"]
+    assert env["DB_HOST"] == "waylane-postgres"
+    assert env["DB_PASSWORD"] == service["environment"]["POSTGRES_PASSWORD"]
+    assert env["DB_USER"] == service["environment"]["POSTGRES_USER"]
+    assert env["DB_NAME"] == service["environment"]["POSTGRES_DB"]
+    assert env["AUTH_TYPE"] == "scram-sha-256"
+    assert env["POOL_MODE"] == "transaction"
+    assert int(env["MAX_PREPARED_STATEMENTS"]) > 0
     cache = base["services"]["waylane-valkey"]
     assert cache["image"] == "valkey/valkey:8.1-alpine"
     assert cache["volumes"] == ["valkey-data:/data"]
