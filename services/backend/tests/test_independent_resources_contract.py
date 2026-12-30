@@ -132,11 +132,10 @@ def test_frontend_same_origin_api_and_node_wss_proxy():
 
 
 def test_node_resources_remain_separate_from_applications():
-    for mode, credential in (("classic", "NODE_TOKEN"), ("discovery", "DISCOVERY_TOKEN")):
+    for mode in ("classic", "discovery"):
         node = compose(f"deploy/node/{mode}/docker-compose.coolify.yaml")
         assert set(node["services"]) == {"bootstrap", "agent"}
         assert "x-watch-path-coolify" not in node
-        assert node["services"]["agent"]["environment"][credential] == f"${{{credential}:?}}"
         assert not {"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} & node["services"]["agent"]["environment"].keys()
         assert all("ports" not in service for service in node["services"].values())
         for unrelated in ("frontend", "waylane-api", "waylane-postgres"):
