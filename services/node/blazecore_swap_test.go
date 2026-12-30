@@ -23,6 +23,10 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stateDir := privateBlazeTestState(t)
+	base := filepath.Join(stateDir, "blazecore", "g-1")
+	configDir := filepath.Join(base, "config")
+	active := filepath.Join(configDir, "config.json")
 	path := filepath.Join(dir, "admin.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -86,7 +90,26 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 			_ = reply.Encode(map[string]any{"epoch": testSubjectB, "generation": generation})
 		case "POST /v1/runtime/reload":
 			reloads++
-			w.WriteHeader(500)
+			var pin blazeSwapRequest
+			data, err := os.ReadFile(active)
+			if err != nil || json.NewDecoder(r.Body).Decode(&pin) != nil || pin.Epoch != testSubjectB ||
+				pin.Generation != generation || pin.Config != nil ||
+				bytes.Contains(data, []byte(`"raw_ip"`)) != (behavior != "packet-remove") {
+				t.Error("unbound file reload or missing staged document")
+				w.WriteHeader(400)
+				return
+			}
+			if behavior == "packet-lost" {
+				generation++
+				w.WriteHeader(503)
+				return
+			}
+			if behavior == "packet-reject" {
+				w.WriteHeader(422)
+				return
+			}
+			generation++
+			_ = reply.Encode(map[string]any{"epoch": testSubjectB, "generation": generation})
 		default:
 			t.Error("unexpected management endpoint")
 			w.WriteHeader(404)
@@ -100,10 +123,8 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 		behavior = value
 	}
 	engine := &blazeProfileFixtureEngine{management: blazeManagement{socket: path, secret: secret}}
-	driver := &blazeCoreDriver{engine: engine, stateDir: privateBlazeTestState(t)}
+	driver := &blazeCoreDriver{engine: engine, stateDir: stateDir}
 	assertBlazeResult(t, driver, managedBlazeTestMessage(t, 1), "running", "")
-	base := filepath.Join(driver.stateDir, "blazecore", "g-1")
-	configDir := filepath.Join(base, "config")
 	if err = os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +132,6 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	active := filepath.Join(configDir, "config.json")
 	if err = writeBlazePrivate(active, initial); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +250,62 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 	if data, readErr := os.ReadFile(active); readErr != nil || !bytes.Equal(data, accepted) {
 		t.Fatal("rejection changed the active file")
 	}
+	testPacketRouterSwap(t, profile, active, set, apply)
 	mu.Lock()
 	defer mu.Unlock()
-	if writes != 3 || reloads != 0 || engine.starts != 1 {
-		t.Fatal("unexpected mutation, reload, or restart")
+	if writes != 3 || reloads != 4 || engine.starts != 1 {
+		t.Fatal("unexpected mutation, reload, or restart", writes, reloads, engine.starts)
+	}
+}
+
+func testPacketRouterSwap(t *testing.T, profile map[string]any, active string, set func(string), apply func(string) map[string]any) {
+	t.Helper()
+	previous, err := os.ReadFile(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(profile, "certificate")
+	delete(profile, "private_key")
+	profile["ports"], profile["host"] = map[string]any{}, nil
+	profile["revision"], profile["allow_swap"] = float64(5), true
+	protocol := map[string]any{"type": "wireguard", "traffic": "raw_ip", "peers": []any{}}
+	wg := map[string]any{"protocol": protocol, "listen": "0.0.0.0:31822", "routing": "block-all"}
+	profile["document"] = map[string]any{"version": float64(1), "inbounds": map[string]any{"site": wg}}
+	set("packet-reject")
+	if plan := apply("check"); plan["mode"] != "swap" || plan["disruptive"] != true {
+		t.Fatal("packet router needs a disruptive checked swap", plan)
+	}
+	assertFile := func(want []byte) {
+		t.Helper()
+		if got, err := os.ReadFile(active); err != nil || !bytes.Equal(got, want) {
+			t.Fatal("unexpected active file after preview or rejection")
+		}
+	}
+	assertFile(previous)
+	delete(profile, "allow_swap")
+	if result := apply("reload"); result["error_code"] != "profile_rejected" {
+		t.Fatal("packet router rejection", result)
+	}
+	assertFile(previous)
+	profile["revision"] = float64(6)
+	set("packet-add")
+	for range 2 {
+		if result := apply("reload"); result["status"] != "applied" || result["native_generation"] != "4" {
+			t.Fatal("packet router reload or replay", result)
+		}
+	}
+	profile["revision"], profile["expected_runtime"] = float64(7), "4"
+	protocol["traffic"] = "tcp_udp"
+	set("packet-remove")
+	if result := apply("reload"); result["status"] != "applied" || result["native_generation"] != "5" {
+		t.Fatal("removal must reload the running packet router", result)
+	}
+	profile["revision"], profile["expected_runtime"] = float64(8), "5"
+	protocol["traffic"] = "raw_ip"
+	set("packet-lost")
+	for range 2 {
+		if result := apply("reload"); result["error_code"] != "profile_uncertain" {
+			t.Fatal("lost reload acknowledgement must not apply or retry", result)
+		}
 	}
 }

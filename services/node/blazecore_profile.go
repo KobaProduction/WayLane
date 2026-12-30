@@ -672,7 +672,19 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	// The runtime may have consumed the new files even if its reply is lost.
 	stagedFiles := files.staged
 	files.staged = nil
-	applied, applyErr := m.swap(ctx, swap)
+	fileReload := packetRouterChange(previous, candidate)
+	var applied uint64
+	var applyErr error
+	if fileReload {
+		// The container runs with --no-reload. Only this authenticated CAS
+		// may activate the checked file, with the same epoch and generation.
+		if writeBlazePrivate(activePath, candidate) != nil {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		applied, applyErr = m.Reload(ctx, current)
+	} else {
+		applied, applyErr = m.swap(ctx, swap)
+	}
 	if applyErr == nil {
 		j.ConfirmedGeneration = applied
 		if saveBlazeProfileJournal(base, j) != nil {
@@ -681,7 +693,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	}
 	observed, observeErr := m.Runtime(ctx)
 	if applyErr == nil && observeErr == nil && observed.Epoch == current.Epoch && *observed.Generation == applied {
-		if writeBlazePrivate(activePath, candidate) != nil {
+		if !fileReload && writeBlazePrivate(activePath, candidate) != nil {
 			return blazeProfileFailure(p.Revision, "profile_uncertain")
 		}
 		j.Status = "applied"
@@ -699,8 +711,12 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	code := "profile_uncertain"
 	if (errors.Is(applyErr, errBlazeRejected) || errors.Is(applyErr, errBlazeConflict)) &&
 		observeErr == nil && observed.Epoch == current.Epoch && *observed.Generation == *current.Generation {
-		files.staged = stagedFiles
-		code = blazeSwapFailure(applyErr)
+		if fileReload && writeBlazePrivate(activePath, previous) != nil {
+			code = "profile_recovery_required"
+		} else {
+			files.staged = stagedFiles
+			code = blazeSwapFailure(applyErr)
+		}
 	} else if errors.Is(applyErr, errBlazeRejected) && observeErr != nil {
 		code = "profile_recovery_required"
 	}

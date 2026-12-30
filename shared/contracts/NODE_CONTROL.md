@@ -488,9 +488,13 @@ Panel sends a `blazecore_config` check for exactly one operation ID and
 revision-pinned document. The `blazecore_plan_result` returns the operation
 ID and a bounded change summary, not the document or private parameters.
 Confirmation may send only the same candidate and pinned runtime. The
-existing `reload` envelope operation name does not authorize file reload
-for a document: the confirmed mode must be `swap` or `unchanged`. Applied
-status requires a runtime receipt for the expected epoch and generation
+envelope operation name alone never authorizes file reload. For a confirmed
+`swap` that adds, retains or removes a WireGuard `raw_ip` inbound, Node
+marks the plan disruptive and activates the checked private file via
+epoch/generation-bound POST /v1/runtime/reload. The Core starts with
+`--no-reload`. Ordinary swaps use PUT /v1/runtime/config. Neither operation
+is a retry path for the other. TLS patches and unchanged plans keep their
+existing behavior. Applied status requires a runtime receipt for the expected epoch and generation
 transition; a lost acknowledgement is not proof of success.
 
 This capability does not alter the stock Core bootstrap, OCI pins or

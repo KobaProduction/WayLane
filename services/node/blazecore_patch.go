@@ -50,7 +50,7 @@ func blazePlanReceipt(current blazeRuntimeSnapshot, mode string, before, after [
 			}
 		}
 	}
-	disruptive := false
+	disruptive := mode == "swap" && (hasBlazePacketRouter(oldDoc) || hasBlazePacketRouter(newDoc))
 	if mode != "unchanged" {
 		for _, raw := range nativeMap(oldDoc["inbounds"]) {
 			item := nativeMap(raw)

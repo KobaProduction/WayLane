@@ -15,6 +15,25 @@ const blazeSwapCapability = "blazecore.swap.v1"
 var errBlazeUnsupported = errors.New("BlazeCore endpoint unavailable")
 var errBlazeRestartRequired = fmt.Errorf("%w: restart required", errBlazeRejected)
 
+// BlazeCore cannot stage a packet router through PUT /config, even when
+// removing the last raw IP listener. Decide before activation, never retry
+// a rejected or ambiguous PUT through a different management operation.
+func hasBlazePacketRouter(doc map[string]any) bool {
+	for _, inbound := range nativeMap(doc["inbounds"]) {
+		protocol := nativeMap(nativeMap(inbound)["protocol"])
+		if protocol["type"] == "wireguard" && protocol["traffic"] == "raw_ip" {
+			return true
+		}
+	}
+	return false
+}
+
+func packetRouterChange(before, after []byte) bool {
+	var oldDoc, newDoc map[string]any
+	return json.Unmarshal(before, &oldDoc) == nil && json.Unmarshal(after, &newDoc) == nil &&
+		(hasBlazePacketRouter(oldDoc) || hasBlazePacketRouter(newDoc))
+}
+
 type blazeSwapRequest struct {
 	Epoch      string                     `json:"epoch"`
 	Generation uint64                     `json:"generation"`
