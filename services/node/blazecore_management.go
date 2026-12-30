@@ -210,13 +210,9 @@ func (m blazeManagement) request(ctx context.Context, method, path string, body 
 	if err != nil || len(data) > 4*1024*1024 {
 		return errors.New("BlazeCore management response invalid")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(result); err != nil {
-		return errors.New("BlazeCore management response invalid")
-	}
-	var trailing any
-	if err = decoder.Decode(&trailing); err != io.EOF {
+	// Core responses can acquire metadata independently of Node releases.
+	// Each adapter validates its own required evidence after decoding.
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) || json.Unmarshal(data, result) != nil {
 		return errors.New("BlazeCore management response invalid")
 	}
 	return nil

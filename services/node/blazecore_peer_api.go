@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -85,14 +84,8 @@ type peerCapabilities struct {
 
 func (m blazeManagement) peerCapabilities(ctx context.Context) (peerCapabilities, error) {
 	var caps peerCapabilities
-	var raw json.RawMessage
-	if err := m.request(ctx, http.MethodGet, "/v1/runtime/capabilities", nil, &raw); err != nil {
-		return caps, err
-	}
-	if err := json.Unmarshal(raw, &caps); err != nil || string(raw) == "null" {
-		return caps, errBlazeRejected
-	}
-	return caps, nil
+	err := m.request(ctx, http.MethodGet, "/v1/runtime/capabilities", nil, &caps)
+	return caps, err
 }
 
 func (m blazeManagement) peerDirectory(ctx context.Context, rt blazeRuntimeSnapshot) ([]peerServer, error) {

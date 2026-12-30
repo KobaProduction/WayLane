@@ -13,6 +13,7 @@ from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field, model_v
 from sqlalchemy import Select, case, func, select
 from sqlalchemy.orm import selectinload, with_expression
 
+from app.core_wireguard_deployment.domain import SiteConflict
 from app.db import AsyncSession, get_db
 from app.db.crud.admin import directory_username
 from app.db.crud.subscription import subscription_hwid_count_subquery
@@ -87,7 +88,6 @@ from app.subscription.domain.entitlement import (
 from app.subscription.domain.link_edits import InvalidRetainedLink, LinkEdit, LinkRotated, LinkVersion
 from app.subscription.domain.policy import PolicyRejected, PolicyRejection, PolicyUpdate
 from app.subscription.public_url import issue_public_subscription_url
-from app.wireguard_import.domain import SnapshotMismatch
 
 from .authentication import get_current, require_permission
 from .dependencies.subscription_owner import can_browse_owners, catalog_owner
@@ -673,7 +673,7 @@ async def update_wireguard_device(
         if not await update_peer(db, subscription_uuid, hwid, body.model_dump()):
             raise HTTPException(status_code=404, detail="Unknown WireGuard device")
         await db.commit()
-    except SnapshotMismatch as error:
+    except SiteConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from None
 
 

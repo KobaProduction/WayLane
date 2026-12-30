@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from app.blazecore_native_gate.domain.validation import MAX_PEER_ROUTES
+from app.core_wireguard_deployment.domain import site_endpoint, site_network
 from app.db.models import DataLimitResetStrategy, SubscriptionStatus
 from app.models.admin import AdminBase, AdminContactInfo
 from app.models.proxy import ProxyTable
@@ -355,7 +357,7 @@ class WireGuardDeviceUpdate(BaseModel):
 
     revision: int = Field(ge=1)
     enabled: bool
-    routes: list[str] = Field(min_length=1, max_length=16)
+    routes: list[str] = Field(min_length=1, max_length=MAX_PEER_ROUTES)
     peer_endpoint: str = Field(max_length=128)
     peer_keepalive: int = Field(ge=0, le=65535)
     remote_endpoint: str = Field(max_length=255, pattern=r"^[a-zA-Z0-9._:\[\]-]*$")
@@ -367,19 +369,12 @@ class WireGuardDeviceUpdate(BaseModel):
     @field_validator("routes")
     @classmethod
     def networks(cls, values: list[str]) -> list[str]:
-        return [str(ip_network(v)) for v in values]
+        return [str(site_network(v)) for v in values]
 
     @field_validator("peer_endpoint")
     @classmethod
     def endpoint(cls, value: str) -> str:
-        if not value:
-            return ""
-        host, _, port = value.rpartition(":")
-        address = ip_address(host.removeprefix("[").removesuffix("]"))
-        if (not port.isdecimal() or not 1 <= int(port) <= 65535 or "%" in host
-                or address.is_multicast or address.is_unspecified or address.is_loopback or address.is_link_local):
-            raise ValueError("Invalid WireGuard endpoint")
-        return f"[{address}]:{int(port)}" if address.version == 6 else f"{address}:{int(port)}"
+        return site_endpoint(value)
 
     @field_validator("dns", "client_routes")
     @classmethod

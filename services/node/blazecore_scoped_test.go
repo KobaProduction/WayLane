@@ -105,7 +105,7 @@ func TestBlazeRealityScope(t *testing.T) {
 	target := map[string]any{"protocol": leaf}
 	targets := map[string]any{"example.org": target}
 	tls := map[string]any{"type": "tls", "reality_targets": targets}
-	listener := map[string]any{"address": "127.0.0.1:29443", "protocol": tls}
+	listener := map[string]any{"listen": "127.0.0.1:29443", "protocol": tls}
 	data, _ := json.Marshal(map[string]any{"managed_access": "tagged", "inbounds": map[string]any{"edge": listener}})
 	tags, tagged, err := managedScopes(data)
 	if !documentListener(listener, map[string]bool{}) || err != nil || !tagged || len(tags) != 1 || tags[0] != "edge" {

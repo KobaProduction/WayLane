@@ -1,7 +1,9 @@
 """Only applied native snapshots can supply subscription address ranges."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
+from ipaddress import ip_network
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,12 +14,15 @@ from app.blazecore_native_gate.adapters.document import BLAZE_DOCUMENT_CAPABILIT
 from app.blazecore_native_gate.domain.validation import MAX_PEER_ROUTES
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY
 from app.core_configs_catalog.adapters.document import modern_entries
-from app.core_configs_catalog.domain.wireguard import editable_wg_listener
 from app.core_wireguard_deployment.domain import (
     PEER_CAPABILITY,
     PEER_REPORT_TTL,
     PEER_USAGE,
+    SiteConflict,
+    SitePolicy,
     interface_networks,
+    peer_host_offset,
+    reserved_offsets,
     static_peer_routes,
 )
 from app.db.editor_history import snapshot
@@ -26,6 +31,7 @@ from app.db.models import (
     node_agent_blazecore_desired as desired,
     node_agent_blazecore_profiles as profiles,
     node_agent_registrations as registrations,
+    wireguard_device_leases as leases,
     wireguard_peer_imports as imported,
 )
 
@@ -35,13 +41,19 @@ PEER_CAPABILITIES = frozenset({
 })
 
 
+def _servers(entries: list[dict]) -> list[dict]:
+    # Server inventory follows the applied document, including IPv6 binds.
+    return [entry for entry in entries if entry.get("protocol", {}).get("type") == "wireguard"
+            and "peer_client_chain" not in entry["protocol"] and entry.get("address")]
+
+
 # An immutable ciphertext identifies the exact revision. Retain only public routes,
 # never the decrypted document or any key material from it.
 @lru_cache(maxsize=128)
 def native_interfaces(blob: str) -> tuple[dict, ...]:
     try:
         entries = modern_entries(blob)
-        return tuple(_interface(entry) for entry in entries if editable_wg_listener(entry))
+        return tuple(_interface(entry) for entry in _servers(entries))
     except (TypeError, ValueError):
         return ()
 
@@ -50,9 +62,57 @@ def _interface(entry: dict) -> dict:
     protocol = entry["protocol"]
     return {
         "interface_name": entry["name"],
+        "raw_ip": protocol.get("traffic") == "raw_ip",
         "address": protocol.get("addresses", []),
         "static": static_peer_routes(protocol["peers"], "allowed_ips"),
     }
+
+
+def site_policy(interfaces: tuple[dict, ...], *, exclude_static: str | None = None) -> SitePolicy:
+    pools = tuple(pool for entry in interfaces for pool in interface_networks(entry["address"]))
+    static = tuple(ip_network(route) for entry in interfaces if entry["interface_name"] != exclude_static
+                   for route in entry["static"])
+    return SitePolicy(pools, static, MAX_PEER_ROUTES)
+
+
+@dataclass(frozen=True, slots=True)
+class SiteListener:
+    protocol: dict
+    policy: SitePolicy
+
+    def validate(self, routes, busy=()) -> None:
+        addresses = self.protocol.get("addresses", [])
+        if not routes or not any(peer_host_offset(n, frozenset(reserved_offsets(addresses, n)), routes[0]) is not None
+                                 for n in interface_networks(addresses)):
+            raise SiteConflict("Address is outside the device pool")
+        self.policy.validate(routes, raw_ip=self.protocol.get("traffic") == "raw_ip", busy=busy)
+
+
+async def applied_site_listener(db: AsyncSession, node: str, inbound: str) -> SiteListener:
+    c = profiles.c
+    blob = await db.scalar(select(c.encrypted_native_config).where(
+        c.node_uuid == node, c.status == "applied", c.applied_revision == c.revision,
+    ).with_for_update())
+    entries = modern_entries(blob) if blob else []
+    servers = _servers(entries)
+    matches = [entry["protocol"] for entry in servers if entry["name"] == inbound]
+    if len(matches) != 1:
+        raise SiteConflict("Expected one applied WireGuard listener")
+    interfaces = tuple(_interface(entry) for entry in servers)
+    return SiteListener(matches[0], site_policy(interfaces, exclude_static=inbound))
+
+
+async def occupied_routes(db, node, listener: SiteListener, *, device_id=None, inbound=None):
+    query = select(imported.c.routes).where(imported.c.node_uuid == node)
+    if device_id is not None:
+        query = query.where(imported.c.device_id != device_id)
+    if inbound is not None:
+        query = query.where(imported.c.inbound_tag != inbound)
+    busy = [ip_network(route) for group in await db.scalars(query) for route in group]
+    networks = [str(n) for n in listener.policy.pools]
+    leased = select(leases.c.address).where(leases.c.network.in_(networks))
+    busy.extend(ip_network(address) for address in await db.scalars(leased))
+    return busy
 
 
 async def previous_interfaces(db, node: str, revision: int) -> tuple[dict, ...]:

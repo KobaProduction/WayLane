@@ -45,7 +45,6 @@ def _verified_routes(row: dict, peer: dict) -> tuple[str, ...]:
     saved = [str(ip_network(value.strip())) for value in row["allowed_ip"].split(",")]
     if not actual or sorted(actual) != sorted(saved) or len(set(actual)) != len(actual):
         raise SnapshotMismatch("AllowedIPs changed")
-    validate_routes(actual, [], [])
     return actual
 
 
@@ -66,30 +65,14 @@ def _peer(row: dict, peer: dict) -> ImportedPeer:
                         peer.get("endpoint") or "", peer.get("persistent_keepalive", 0), up, down)
 
 
-
-_PRIVATE = tuple(ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
-
-
-def validate_routes(routes, busy, pools):
-    occupied = [ip_network(value) for value in busy]
-    for index, value in enumerate(routes):
-        network = ip_network(value)
-        if index == 0 and network.num_addresses != 1:
-            raise SnapshotMismatch("A single device address is required")
-        if index and not any(network.version == n.version and network.subnet_of(n) for n in _PRIVATE):
-            raise SnapshotMismatch("Expected a private site network")
-        if index and any(n.overlaps(network) for n in pools):
-            raise SnapshotMismatch("A site route overlaps a client pool")
-        if any(n.overlaps(network) for n in occupied):
-            raise SnapshotMismatch("WireGuard routes overlap")
-        occupied.append(network)
-
-
 def match_snapshot(rows: list[dict], peers: list[dict]) -> list[ImportedPeer]:
     live = {p["public_key"]: p for p in peers}
     if not rows or len(live) != len(peers) or len(rows) != len(live) or {r["id"] for r in rows} != live.keys():
         raise SnapshotMismatch("Expected exactly the applied WireGuard peer set")
-    result = [_peer(row, live[row["id"]]) for row in rows]
+    try:
+        result = [_peer(row, live[row["id"]]) for row in rows]
+    except ValueError as exc:
+        raise SnapshotMismatch(str(exc)) from exc
     networks = [ip_network(route) for peer in result for route in peer.routes]
     for index, net in enumerate(networks):
         if any(other.version == net.version and other.overlaps(net) for other in networks[:index]):

@@ -1,20 +1,20 @@
 """Transactional, operator-only import of a complete static WireGuard listener."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core_configs_catalog.adapters.document import modern_entries
+from app.core_configs_catalog.adapters.wireguard_inventory import SiteListener, applied_site_listener, occupied_routes
+from app.core_wireguard_deployment.domain import site_endpoint
 from app.db.models import (
     Admin,
     Group,
     ProxyInbound,
     Subscription,
     SubscriptionHWID,
-    node_agent_blazecore_profiles as profiles,
     wireguard_peer_imports as imports,
 )
 from app.wireguard_import.domain import ImportedPeer, SnapshotMismatch, match_snapshot
@@ -28,19 +28,6 @@ class ImportTarget:
     snapshot_at: datetime
     history: bool
     note: str
-
-
-async def applied_peers(db: AsyncSession, target: ImportTarget) -> list[dict]:
-    c = profiles.c
-    snapshot = await db.scalar(select(c.encrypted_native_config).where(
-        c.node_uuid == str(target.node), c.status == "applied", c.applied_revision == c.revision,
-    ).with_for_update())
-    if not snapshot:
-        raise SnapshotMismatch("Expected an applied BlazeCore profile")
-    matches = [e["protocol"] for e in modern_entries(snapshot) if e.get("name") == target.inbound]
-    if len(matches) != 1 or matches[0].get("type") != "wireguard":
-        raise SnapshotMismatch("Expected one WireGuard listener")
-    return matches[0]["peers"]
 
 
 def _values(target: ImportTarget, peer: ImportedPeer) -> dict:
@@ -79,10 +66,30 @@ async def _wireguard_group(db: AsyncSession, target: ImportTarget) -> Group:
     return Group(name=f"WireGuard · {target.inbound}"[:64], inbounds=[inbound])
 
 
+def validated_snapshot(rows: list[dict], listener: SiteListener, busy=()) -> list[ImportedPeer]:
+    try:
+        matched = match_snapshot(rows, listener.protocol["peers"])
+        for peer in matched:
+            listener.validate(peer.routes, busy)
+        return [replace(peer, peer_endpoint=site_endpoint(peer.peer_endpoint)) for peer in matched]
+    except ValueError as exc:
+        raise SnapshotMismatch(str(exc)) from exc
+
+
+async def _applied_snapshot(db, target, rows):
+    node = str(target.node)
+    try:
+        listener = await applied_site_listener(db, node, target.inbound)
+        busy = await occupied_routes(db, node, listener, inbound=target.inbound)
+    except ValueError as exc:
+        raise SnapshotMismatch(str(exc)) from exc
+    return validated_snapshot(rows, listener, busy)
+
+
 async def import_devices(db: AsyncSession, target: ImportTarget, rows: list[dict]) -> UUID:
     if target.snapshot_at.utcoffset() is None or not target.note.strip() or len(target.note) > 500:
         raise SnapshotMismatch("Expected dated snapshot and subscription note")
-    peers = match_snapshot(rows, await applied_peers(db, target))
+    peers = await _applied_snapshot(db, target, rows)
     if existing := await _existing(db, target, peers):
         return existing
     if not await db.get(Admin, target.admin_id):

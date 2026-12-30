@@ -1,4 +1,11 @@
-# WayLane autonomous Node
+# WayLane Node
+
+Follow the thin Node and Agent contract in the root AGENTS.md.
+The Panel decides what to apply. Keep Node limited to transport, local
+containment, lifecycle, runtime adapters and reporting. Treat new response
+metadata as additive. Keep command inputs strict and check all fields that
+establish ownership or confirm an operation. Never forward arbitrary URLs,
+shell commands or Docker options from the Panel.
 
 The only Node implementation is this Go module, built from the module root.
 Read root `AGENTS.md`, `services/node/README.md`,

@@ -11,14 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_grants.domain import lease_expiry
 from app.blazecore_native_gate.domain.validation import MAX_PEER_ROUTES
-from app.core_configs_catalog.adapters.wireguard_inventory import native_interfaces
+from app.core_configs_catalog.adapters.wireguard_inventory import native_interfaces, site_policy
 from app.core_wireguard_deployment.adapters.device_keys import device_keys
 from app.core_wireguard_deployment.domain import (
     MAX_PEERS,
+    SitePolicy,
     WireGuardNetwork,
+    conflicting_route_owners,
     interface_networks,
     peer_host_offset,
     reserved_offsets,
+    site_endpoint,
 )
 from app.db.inbound_admission import admitted_subscription_pairs
 from app.db.models import (
@@ -44,18 +47,22 @@ class _ListenerPool:
     network: WireGuardNetwork
     reserved: frozenset[int]
     routes: tuple[WireGuardNetwork, ...]
+    raw_ip: bool
+    policy: SitePolicy
 
 
 def _inventory(blob: str) -> dict[tuple[str, str], _ListenerPool]:
     result = {}
-    for entry in native_interfaces(blob):
+    interfaces = native_interfaces(blob)
+    policy = site_policy(interfaces)
+    for entry in interfaces:
         if len(entry["address"]) > MAX_PEER_ROUTES:
             logger.error("WireGuard listener exceeds the route limit (%d)", MAX_PEER_ROUTES)
             continue
         routes = tuple(ip_network(value, strict=False) for value in entry["static"])
         for network in interface_networks(entry["address"]):
             reserved = frozenset(reserved_offsets(entry["address"], network))
-            result[entry["interface_name"], str(network)] = _ListenerPool(network, reserved, routes)
+            result[entry["interface_name"], str(network)] = _ListenerPool(network, reserved, routes, entry["raw_ip"], policy)
     return result
 
 
@@ -90,9 +97,18 @@ def _bindings(tags, now, node):
 def _pool(row, zones):
     if not row.public_key:
         return zones.get((row.inbound_tag, row.network))
+    if not row.routes:
+        return None
     for (tag, _), zone in zones.items():
-        if tag == row.inbound_tag and not zone.routes and peer_host_offset(zone.network, zone.reserved, row.routes[0]) is not None:
-            return zone
+        if tag != row.inbound_tag or zone.routes or peer_host_offset(zone.network, zone.reserved, row.routes[0]) is None:
+            continue
+        try:
+            zone.policy.validate(row.routes, raw_ip=zone.raw_ip)
+            site_endpoint(row.peer_endpoint)
+        except ValueError:
+            logger.warning("Withholding incompatible WireGuard site grant for device %s", row.device_id)
+            return None
+        return zone
     return None
 
 
@@ -150,4 +166,12 @@ async def _project_stream(rows, zones, policy, now, config_id):
                 break
             grants[key] = _grant(row, expiry, config_id)
         grants[key]["allowed_ips"].extend(row.routes if row.public_key else [row.address])
-    return list(grants.values())
+    return _without_conflicts(grants.values())
+
+
+def _without_conflicts(grants):
+    sites = ((g["peer_id"], ip_network(route)) for g in grants if "site" in g for route in g["allowed_ips"])
+    blocked = conflicting_route_owners(sites)
+    if blocked:
+        logger.warning("Withholding %d WireGuard sites with overlapping routes", len(blocked))
+    return [g for g in grants if g["peer_id"] not in blocked]

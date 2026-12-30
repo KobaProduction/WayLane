@@ -5,6 +5,14 @@ Source: https://github.com/KobaProduction/WayLane/tree/main/services/backend
 Reusable engineering guidance: https://github.com/ArthurKoba/ai-agent-workflow
 Read the upstream workflow AGENTS.md and load only task-relevant skills.
 
+## Panel decisions
+
+Read the thin Node and Agent contract in the root AGENTS.md and
+[Node Control](../../shared/contracts/NODE_CONTROL.md). Resolve eligibility,
+network allocation and document semantics here. Check the effective applied
+profile when projecting grants. Use existing executor capabilities whenever
+the requested behavior is already expressible.
+
 ## Subscription Access
 
 When changing `/sub` delivery, admission, HWID, response policies, browser

@@ -177,21 +177,17 @@ merely because the device was mounted. A Node image update does not recreate
 its already-running BlazeCore child; enabling this mapping requires an explicit
 Core lifecycle change after validating the service owner and previous profile.
 
-### Native BlazeCore JSON editor
+### BlazeCore JSON v1 execution
 
-The operator can edit bounded native BlazeCore JSON through Monaco/Ace
-in the existing Node UI, including templated Reality/TLS, Hysteria2/QUIC,
-native WireGuard, outbound proxy chains, and native client groups with
-round-robin, selector or URL-test policies. Inline named PEM data is allowed;
-references to arbitrary files, host TUN configuration and global kernel
-routing settings are excluded. The editor is not an Xray converter: the
-operator-owned graph is encrypted at rest in WayLane PostgreSQL and delivered
-through the single bilateral `blazecore.native-config` WSS capability.
-All supported operator entries use one validation and application contract;
-there is no legacy subset or version-based fallback.
-Backend and Node separately validate ownership and socket collisions; Node
-runs the selected immutable BlazeCore binary's native preflight before CAS
-reload. Templates contain placeholders and must be completed by the operator.
+WayLane Panel owns the editor, preset expansion, validation of routing,
+DNS, balancers, listener configuration and device grants. It sends a
+resolved document using the negotiated `blazecore.document.v1` capability.
+Node protects local sockets, files, managed identities and rollback state.
+It merges the document with private runtime resources and runs the selected
+binary's native preflight before applying a revision. Keep the editor schema
+and product defaults in the Panel. Additional fields returned by a Core
+are tolerated when all required execution evidence still matches.
+
 Only the editor's explicitly authorized GET reveals credentials; ordinary Node
 metadata contains no decrypted JSON. The Node retains ownership of private
 management API, TLS material, granted subscriber identities and rollback.

@@ -409,9 +409,6 @@ func decodeBlazeDocumentProfile(message *controlEnvelope) (blazeDocumentProfile,
 	if err = decoder.Decode(&trailing); err != io.EOF {
 		return p, errors.New("invalid BlazeCore profile")
 	}
-	if err := validateBlazeDocument(p.Document, p.Ports); err != nil {
-		return p, err
-	}
 	if len(p.Ports) == 0 {
 		if p.Host != nil || p.Certificate != "" || p.PrivateKey != "" {
 			return p, errors.New("disabled profile contains TLS material")

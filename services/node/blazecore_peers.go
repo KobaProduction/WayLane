@@ -20,50 +20,26 @@ type peerSite struct {
 	Keepalive uint16 `json:"persistent_keepalive"`
 }
 
-func (peer blazePeer) validSite() bool {
-	if peer.Site == nil {
-		return true
-	}
-	if peer.Peer == "" || !peer.peerLabels.valid() {
-		return false
-	}
-	if peer.Site.Endpoint == "" {
-		return true
-	}
-	ep, err := netip.ParseAddrPort(peer.Site.Endpoint)
-	return err == nil && ep.Port() > 0 && ep.Addr().Zone() == "" && ep.Addr().IsGlobalUnicast() && !ep.Addr().Is4In6()
-}
-
-func (pool *peerPool) addSiteRoute(prefix netip.Prefix) error {
-	if pool.protocol["traffic"] != "raw_ip" || prefix != prefix.Masked() || !prefix.Addr().IsPrivate() {
-		return errBlazeRejected
-	}
-	minBits := 7
-	if prefix.Addr().Is4() {
-		switch prefix.Addr().As4()[0] {
-		case 10:
-			minBits = 8
-		case 172:
-			minBits = 12
-		default:
-			minBits = 16
+// Check the command shape only. The Panel owns network eligibility and
+// route allocation. Delegation requires an explicit site grant.
+func (peer blazePeer) validBinding() bool {
+	if peer.Site != nil {
+		if peer.Peer == "" {
+			return false
+		}
+		if peer.Site.Endpoint != "" {
+			if _, err := netip.ParseAddrPort(peer.Site.Endpoint); err != nil {
+				return false
+			}
 		}
 	}
-	if prefix.Bits() < minBits {
-		return errBlazeRejected
-	}
-	for _, existing := range pool.networks {
-		if existing.Overlaps(prefix) {
-			return errBlazeRejected
+	for i, cidr := range peer.Addresses {
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil || prefix != prefix.Masked() || (peer.Site == nil || i == 0) && !prefix.IsSingleIP() {
+			return false
 		}
 	}
-	for _, existing := range pool.routes {
-		if existing.Overlaps(prefix) {
-			return errBlazeRejected
-		}
-	}
-	pool.routes = append(pool.routes, prefix)
-	return nil
+	return len(peer.Addresses) > 0 && len(peer.Addresses) <= 16
 }
 
 type blazePeer struct {
@@ -104,7 +80,7 @@ func decodePeerSync(message *controlEnvelope, now time.Time) (blazePeerSync, err
 	for _, peer := range wire.Peers {
 		key, err := base64.StdEncoding.Strict().DecodeString(peer.Public)
 		if err != nil || len(key) != 32 || base64.StdEncoding.EncodeToString(key) != peer.Public || bytes.Equal(key, make([]byte, 32)) ||
-			!peer.peerLabels.valid() || !peer.validSite() || peer.Inbound == "" || len(peer.Inbound) > 128 || len(peer.Addresses) == 0 || len(peer.Addresses) > 16 ||
+			!peer.peerLabels.valid() || !peer.validBinding() || peer.Inbound == "" || len(peer.Inbound) > 128 ||
 			peer.Expires <= now.Unix() || peer.Expires > now.Unix()+maxBlazeLeaseSeconds {
 			return wire, errBlazeRejected
 		}
@@ -146,6 +122,28 @@ func (a *peerAssembly) accept(msg *controlEnvelope, now time.Time) (*blazePeerSy
 	return &part, nil
 }
 
+// Bind a Panel grant to the actual listener without taking ownership of
+// keys in the installed document.
+func peerListener(inbound any) (map[string]any, peerKeys, error) {
+	item := nativeMap(inbound)
+	protocol := nativeMap(item["protocol"])
+	peers, ok := protocol["peers"].([]any)
+	if protocol["type"] != "wireguard" || item["listen"] == nil || protocol["peer_client_chain"] != nil || !ok {
+		return nil, nil, errBlazeRejected
+	}
+	keys := peerKeys{}
+	for _, raw := range peers {
+		key := nativeString(nativeMap(raw)["public_key"])
+		if key == "" || keys[key] {
+			return nil, nil, errBlazeConflict
+		}
+		keys[key] = true
+	}
+	return protocol, keys, nil
+}
+
+// The file overlay for pre-directory Cores edits a whole local document.
+// Restrict these writes to host addresses inside the declared interfaces.
 type peerPool struct {
 	protocol  map[string]any
 	networks  []netip.Prefix
@@ -155,13 +153,12 @@ type peerPool struct {
 }
 
 func peerPoolFor(inbound any) (*peerPool, error) {
-	item := nativeMap(inbound)
-	p := nativeMap(item["protocol"])
-	peers, ok := p["peers"].([]any)
-	if p["type"] != "wireguard" || item["listen"] == nil || p["peer_client_chain"] != nil || !ok {
-		return nil, errBlazeRejected
+	p, keys, err := peerListener(inbound)
+	if err != nil {
+		return nil, err
 	}
-	pool := &peerPool{protocol: p, keys: map[string]bool{}, addresses: map[netip.Addr]bool{}}
+	peers := p["peers"].([]any)
+	pool := &peerPool{protocol: p, keys: keys, addresses: map[netip.Addr]bool{}}
 	interfaces, _ := p["addresses"].([]any)
 	for _, value := range interfaces {
 		prefix, err := netip.ParsePrefix(nativeString(value))
@@ -173,7 +170,6 @@ func peerPoolFor(inbound any) (*peerPool, error) {
 	}
 	for _, raw := range peers {
 		peer := nativeMap(raw)
-		pool.keys[nativeString(peer["public_key"])] = true
 		routes, ok := peer["allowed_ips"].([]any)
 		if !ok {
 			return nil, errBlazeRejected
@@ -207,18 +203,12 @@ func (pool *peerPool) permits(ip netip.Addr) bool {
 }
 
 func (pool *peerPool) add(peer blazePeer) error {
-	if pool.keys[peer.Public] || !peer.validSite() {
+	if pool.keys[peer.Public] {
 		return errBlazeRejected
 	}
 	pool.keys[peer.Public] = true
-	for i, cidr := range peer.Addresses {
+	for _, cidr := range peer.Addresses {
 		prefix, err := netip.ParsePrefix(cidr)
-		if peer.Site != nil && i > 0 {
-			if err != nil || pool.addSiteRoute(prefix) != nil {
-				return errBlazeRejected
-			}
-			continue
-		}
 		if err != nil || prefix.Bits() != prefix.Addr().BitLen() || !pool.permits(prefix.Addr()) {
 			return errBlazeRejected
 		}
@@ -246,11 +236,11 @@ func peerCandidate(base []byte, peers []blazePeer) ([]byte, error) {
 			}
 			pools[peer.Inbound] = pool
 		}
-		if err := pool.add(peer); err != nil {
-			return nil, err
-		}
 		if peer.Site != nil {
 			return nil, errBlazeUnsupported
+		}
+		if err := pool.add(peer); err != nil {
+			return nil, err
 		}
 		pool.protocol["peers"] = append(pool.protocol["peers"].([]any), map[string]any{
 			"public_key": peer.Public, "allowed_ips": peer.Addresses,

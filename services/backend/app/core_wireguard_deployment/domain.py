@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from ipaddress import IPv4Network, IPv6Network, ip_interface, ip_network
+from ipaddress import IPv4Network, IPv6Network, ip_address, ip_interface, ip_network
 
 type WireGuardNetwork = IPv4Network | IPv6Network
 type InterfaceLayout = tuple[tuple[WireGuardNetwork, ...], ...]
@@ -84,14 +84,19 @@ def _overlap(network: WireGuardNetwork, others: Sequence[WireGuardNetwork]) -> W
 
 
 def overlapping_pools(networks: Iterable[WireGuardNetwork]) -> set[str]:
-    """CIDR ranges are disjoint or nested. Track the widest active range per family."""
+    return conflicting_route_owners((str(network), network) for network in set(networks))
+
+
+def conflicting_route_owners(routes: Iterable[tuple[str, WireGuardNetwork]]) -> set[str]:
+    """Mark both owners of equal or nested CIDRs, independently of dispatch order."""
     invalid = set()
     outer = None
-    for network in sorted(set(networks), key=lambda n: (n.version, int(n.network_address), n.prefixlen)):
+    previous = None
+    for owner, network in sorted(routes, key=lambda pair: (pair[1].version, pair[1])):
         if outer is None or outer.version != network.version or not network.overlaps(outer):
-            outer = network
-        else:
-            invalid.update((str(outer), str(network)))
+            outer, previous = network, owner
+        elif previous != owner:
+            invalid.update((previous, owner))
     return invalid
 
 
@@ -173,3 +178,63 @@ def pick_peer_ip_for_inbound(inbound_addresses: Iterable[str], peer_ips: Iterabl
         if peer is not None and any(peer.network_address in network for network in networks):
             selected.append(str(entry))
     return selected
+
+
+class SiteConflict(ValueError):
+    """The device settings conflict with the applied WireGuard server."""
+
+
+def site_network(value: str) -> WireGuardNetwork:
+    if "%" in value:
+        raise SiteConflict("WireGuard routes cannot contain an IPv6 zone")
+    return ip_network(value)
+
+
+@dataclass(frozen=True, slots=True)
+class SitePolicy:
+    pools: tuple[WireGuardNetwork, ...]
+    static: tuple[WireGuardNetwork, ...]
+    max_routes: int
+
+    def validate(self, routes: Sequence[str], *, raw_ip: bool, busy: Iterable[WireGuardNetwork] = ()) -> None:
+        if not 1 <= len(routes) <= self.max_routes or site_network(routes[0]).num_addresses != 1:
+            raise SiteConflict("Expected a device address followed by optional site routes")
+        if len(routes) > 1 and not raw_ip:
+            raise SiteConflict("Delegated routes require raw_ip")
+        occupied = [*self.static, *busy]
+        for index, value in enumerate(routes):
+            network = site_network(value)
+            if index:
+                _site_network(network, self.pools)
+            if any(n.overlaps(network) for n in occupied):
+                raise SiteConflict("WireGuard routes overlap")
+            occupied.append(network)
+
+
+_PRIVATE = tuple(ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+
+def site_endpoint(value: str) -> str:
+    if not value:
+        return ""
+    host, _, port = value.rpartition(":")
+    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535 or "%" in host:
+        raise SiteConflict("Invalid WireGuard endpoint")
+    address = ip_address(host[1:-1] if host.startswith("[") and host.endswith("]") else host)
+    if (address.is_multicast or address.is_unspecified or address.is_loopback or address.is_link_local
+            or str(address) == "255.255.255.255" or (address.version == 6 and address.ipv4_mapped)):
+        raise SiteConflict("Invalid WireGuard endpoint")
+    if address.version == 6:
+        if not host.startswith("["):
+            raise SiteConflict("Expected a bracketed IPv6 endpoint")
+        return f"[{address}]:{int(port)}"
+    if host.startswith("["):
+        raise SiteConflict("Expected a literal IPv4 endpoint")
+    return f"{address}:{int(port)}"
+
+
+def _site_network(network: WireGuardNetwork, pools: Sequence[WireGuardNetwork]) -> None:
+    if not any(network.version == n.version and network.subnet_of(n) for n in _PRIVATE):
+        raise SiteConflict("Expected a private site network")
+    if any(n.overlaps(network) for n in pools):
+        raise SiteConflict("A site route overlaps a client pool")

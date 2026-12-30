@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -113,12 +112,11 @@ func (m blazeManagement) peerUsage(ctx context.Context, rt blazeRuntimeSnapshot,
 	var after uint64
 	for page := 0; page < 256; page++ {
 		body := map[string]any{"epoch": rt.Epoch, "generation": *rt.Generation, "group_by": "detail", "limit": 1024, "after": after}
-		var raw json.RawMessage
-		if err := m.request(ctx, http.MethodPost, "/v1/traffic", body, &raw); err != nil {
+		var result trafficPage
+		if err := m.request(ctx, http.MethodPost, "/v1/traffic", body, &result); err != nil {
 			return nil, err
 		}
-		var result trafficPage
-		if json.Unmarshal(raw, &result) != nil || !result.Complete || result.Rows == nil || result.Group != "detail" || result.Epoch != rt.Epoch || result.Generation != *rt.Generation {
+		if !result.Complete || result.Rows == nil || result.Group != "detail" || result.Epoch != rt.Epoch || result.Generation != *rt.Generation {
 			return nil, errBlazeConflict
 		}
 		for _, row := range result.Rows {

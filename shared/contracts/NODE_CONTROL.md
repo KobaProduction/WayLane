@@ -7,6 +7,24 @@ contains only bootstrap plus Agent; Node and Cores are inner containers.
 Agent has no VPN key material. The Agent local management API is a private
 Unix socket v1, not an additional Panel transport or network listener.
 
+## Responsibility and upgrade boundary
+
+WayLane Panel owns intent. It validates editor documents, selects releases,
+allocates addresses and routes, and computes the exact set of grants and
+their deadlines. Policy changes use the existing commands whenever possible.
+
+Node owns local execution evidence. It checks command framing, current
+identity, expiry and revision, protects private resources and foreign keys,
+uses the selected Core's native checker, and reconciles or rolls back failed
+writes. It only reports fields understood by the Panel. Additional fields
+in private Core responses are ignored. Missing or incompatible evidence
+cannot establish success. A new required behavior needs an explicit
+capability. Never proxy arbitrary Panel-supplied management requests.
+
+Agent owns the rootless runtime and Node process lifecycle. Neither a new
+Core feature nor a Panel policy requires an Agent update. A Node update is
+needed only for changes to execution, its local adapters or its own fixes.
+
 ## Transport: one outbound WSS session
 
 The sole control transport is an authenticated **WebSocket with binary
@@ -343,11 +361,17 @@ a public listener or inherit Xray admission.
   the pending set. Node rechecks expiry before applying the complete set.
   Partial snapshots never change grants or receive an acknowledgement.
   Each entry contains `inbound`,
-  `public_key`, `allowed_ips` (1–16 distinct host routes) and numeric
+  `public_key`, `allowed_ips` (1–16 routes) and numeric
   `expires_at` (UTC Unix seconds). The limit is 4096 device/listener pairs
   per Core. Registration reserves capacity under the pool locks. Overflow
   rejects the new binding. An explicit empty array withdraws dynamic peers
   only. Static routes are never reassigned. No device private key crosses WSS.
+  Ordinary grants carry host routes. With `blazecore.peer-site.v1`, a
+  `site` includes the device revision, endpoint and persistent keepalive.
+  Additional site prefixes require a raw IP listener. Panel checks the
+  device pool, private network constraints, overlap and endpoint before
+  dispatch. Node checks the running server identity and mode against the
+  applied document and requires `wireguard_peers_raw_ip: 1` for raw IP grants.
 - Node validates scope and base revision before applying the volatile overlay.
   BlazeCore 0.40 advertises `wireguard_peers: 1` on `/v1/runtime/capabilities`.
   Node resolves each unique inbound tag through `GET /v1/wireguard-peers`

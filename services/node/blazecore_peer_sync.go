@@ -79,17 +79,20 @@ func peerTargets(raw []byte, servers []peerServer, owners peerOwners, peers []bl
 			(server.Protocol != "wireguard" && server.Protocol != "amneziawg") {
 			return nil, errBlazeConflict
 		}
-		pool, err := peerPoolFor(doc.Inbounds[server.Tag])
+		protocol, static, err := peerListener(doc.Inbounds[server.Tag])
 		if err != nil {
 			return nil, err
 		}
-		if !server.matchesTraffic(nativeString(pool.protocol["traffic"])) {
+		if !server.matchesTraffic(nativeString(protocol["traffic"])) {
 			return nil, errBlazeConflict
 		}
-		target := peerTarget{id: server.ID, traffic: server.Traffic, static: maps.Clone(pool.keys), owned: owned, want: map[string]peerEntry{}}
+		target := peerTarget{id: server.ID, traffic: server.Traffic, static: static, owned: owned, want: map[string]peerEntry{}}
 		for _, peer := range pending {
-			if err := pool.add(peer); err != nil {
-				return nil, err
+			if _, duplicate := target.want[peer.Public]; duplicate || static[peer.Public] {
+				return nil, errBlazeConflict
+			}
+			if peer.Site != nil && len(peer.Addresses) > 1 && server.Traffic != "raw_ip" {
+				return nil, errBlazeRejected
 			}
 			entry := peerEntry{peerLabels: peer.peerLabels, Public: peer.Public, Addresses: peer.Addresses}
 			if peer.Site != nil {

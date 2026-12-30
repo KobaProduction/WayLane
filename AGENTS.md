@@ -112,6 +112,28 @@ Backend/Frontend DEV autodeploy may begin before CI concludes. Do not call
 the release green before GitHub Actions finishes. Do not manually redeploy
 Node, Agent, dependencies or production without separate authorization.
 
+## Thin Node and Agent contract
+
+WayLane Panel is the sole owner of product policy and desired state. Read
+[Node Control](shared/contracts/NODE_CONTROL.md) before changing this boundary.
+
+- Backend resolves subscriptions, quotas, device eligibility, addresses,
+  delegated networks, routes, presets, compatibility and release selection.
+  It sends complete, validated operations over the existing WSS contract.
+- Node is the local executor. It translates commands into the installed
+  Core's private API, runs native preflight, enforces local resource ownership,
+  revision and lease fences, reconciles effects and reports actual state.
+  Keep product rules and copies of the editor schema out of Node.
+- Agent owns the private rootless engine, Node installation, updates,
+  supervision and recovery. Keep Core adapters and Panel policy out of Agent.
+- Prefer Panel-only changes whenever deployed capabilities suffice.
+  New optional Core response fields must not require a rollout. Add a
+  capability only for a new execution requirement and explain why the current
+  executor cannot perform it. Node releases and Agent upgrades are separate
+  maintenance operations. Never couple them to ordinary Panel or Core updates.
+- Test policy at the Panel, test execution and rollback at the relevant
+  executor, and cover additive responses alongside invalid or stale receipts.
+
 ## Agent -> Node -> Core architecture
 
 The installation has exactly two outer Compose services: one-shot privileged
