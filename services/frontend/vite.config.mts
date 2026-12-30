@@ -92,6 +92,8 @@ export default defineConfig({
       },
     },
     VitePWA({
+      // index.html links the shared WayLane manifest in public/statics/favicon.
+      manifest: false,
       registerType: 'prompt',
       injectRegister: false,
       workbox: {

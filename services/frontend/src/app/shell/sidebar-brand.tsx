@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { ChevronsLeft, ChevronsRight, Network } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight } from 'lucide-react'
+import { WayLaneMark } from '@/shared/ui/waylane-mark'
 import { REPO_URL } from '@/shared/config/Project'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
@@ -26,7 +27,7 @@ export function MobileSidebarBar({ isRTL, showUpdateBadge }: { isRTL: boolean; s
       <div className="bg-sidebar h-[env(safe-area-inset-top)]" />
       <div className="border-sidebar-border bg-sidebar/80 supports-[backdrop-filter]:bg-sidebar/65 flex items-center justify-between border-b px-4 py-3 backdrop-blur-md">
         <Link to="/" className="flex items-center gap-2">
-          <Network className="h-8 w-8 object-contain" aria-label="WayLane" />
+          <WayLaneMark size={32} decorative />
           <span dir={isRTL ? 'rtl' : 'ltr'} className="text-sm font-bold">
             {t('waylane')}
           </span>
@@ -57,7 +58,7 @@ function CollapsedBrand({ isRTL, canReadSystem, hasUpdate, normalizedVersion, to
         className={cn('relative w-full justify-center !gap-0 transition-opacity duration-200 ease-in-out', showCollapseButton ? 'pointer-events-none opacity-0' : 'opacity-100')}
       >
         <a href={REPO_URL} target="_blank">
-          <Network className="h-6 w-6 flex-shrink-0 object-contain" aria-label="WayLane" />
+          <WayLaneMark size={24} />
           {canReadSystem && hasUpdate && (
             <TooltipProvider>
               <VersionBadge currentVersion={normalizedVersion} />
@@ -110,7 +111,7 @@ function ExpandedBrand({ isRTL, canReadSystem, normalizedVersion, displayVersion
     <div className={cn('relative', isRTL ? 'pl-10' : 'pr-10')}>
       <SidebarMenuButton size="lg" className={cn('w-full !gap-2')}>
         <a href={REPO_URL} target="_blank" className="flex min-w-0 flex-1 items-center gap-2">
-          <Network className="h-8 w-8 flex-shrink-0 object-contain" aria-label="WayLane" />
+          <WayLaneMark size={32} decorative />
           <div className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
             <span className={cn(isRTL ? 'text-right' : 'text-left', 'truncate text-sm leading-tight font-semibold')}>{t('waylane')}</span>
             {canReadSystem && <BrandVersion normalizedVersion={normalizedVersion} displayVersion={displayVersion} />}
@@ -151,7 +152,7 @@ function MobileSidebarBrand({ isRTL, canReadSystem, normalizedVersion, displayVe
   return (
     <SidebarMenuButton size="lg" asChild className="!gap-2">
       <a href={REPO_URL} target="_blank">
-        <Network className="h-8 w-8 flex-shrink-0 object-contain" aria-label="WayLane" />
+        <WayLaneMark size={32} decorative />
         <div className="flex min-w-0 flex-col overflow-hidden">
           <span className={cn(isRTL ? 'text-right' : 'text-left', 'truncate text-sm leading-tight font-semibold')}>{t('waylane')}</span>
           {canReadSystem && <BrandVersion normalizedVersion={normalizedVersion} displayVersion={displayVersion} />}

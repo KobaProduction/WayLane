@@ -1,4 +1,4 @@
-import { Network } from 'lucide-react'
+import { WayLaneMark } from '@/shared/ui/waylane-mark'
 import { Footer } from '@/shared/ui/footer'
 import { Language } from '@/shared/ui/language'
 import { ThemeToggle } from '@/shared/ui/theme-toggle'
@@ -24,7 +24,7 @@ export default function LoginPage() {
         <div className="flex w-full items-center justify-center">
           <div className="mt-6 w-full max-w-85">
             <div className="flex flex-col items-center gap-2">
-              <Network className="h-20 w-20 object-contain" aria-label="WayLane" />
+              <WayLaneMark size={80} />
               <span className="text-2xl font-semibold">{view === 'login' ? t('login.loginYourAccount') : t('setup.ownerAccess', { defaultValue: 'Owner access' })}</span>
               <span className="text-center text-muted-foreground">
                 {view === 'login'

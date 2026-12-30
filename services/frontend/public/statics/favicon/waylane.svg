@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -14 120 120">
+  <title>WayLane</title>
+  <rect x="-12" y="-14" width="120" height="120" rx="27" fill="#0A1928"/>
+  <path fill="none" stroke="#49CFE5" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" d="M10 22 29 75 48 36"/>
+  <path fill="none" stroke="#80EDBD" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" d="M48 36 67 75 86 22"/>
+  <g fill="#F0F6FF" stroke="#0A1928" stroke-width="3">
+    <circle cx="10" cy="22" r="8.5"/>
+    <circle cx="48" cy="36" r="8.5"/>
+    <circle cx="86" cy="22" r="8.5"/>
+  </g>
+</svg>
