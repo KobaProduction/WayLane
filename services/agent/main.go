@@ -496,16 +496,32 @@ func (m *manager) serve(ctx context.Context) error {
 		return err
 	}
 }
+
+func managerFromEnv() (*manager, error) {
+	m := &manager{
+		run:            systemDocker,
+		stateDir:       os.Getenv("NODE_STATE_DIR"),
+		panelURL:       os.Getenv("CONTROL_PANEL_URL"),
+		discoveryToken: os.Getenv("DISCOVERY_TOKEN"),
+		nodeToken:      os.Getenv("NODE_TOKEN"),
+	}
+	if m.stateDir != "/var/lib/waylane-agent" || os.Getenv("ROOTLESS_SOCKET") != dockerSocket || m.panelURL == "" {
+		return nil, errors.New("invalid Agent state, socket or panel configuration")
+	}
+	// Node owns the persisted identity and requires an invitation only for enrollment.
+	if m.discoveryToken != "" && m.nodeToken != "" {
+		return nil, errors.New("choose either DISCOVERY_TOKEN or NODE_TOKEN, not both")
+	}
+	return m, nil
+}
+
 func run(ctx context.Context) error {
 	if os.Geteuid() == 0 {
 		return errors.New("Agent must never run as root")
 	}
-	m := &manager{run: systemDocker, stateDir: os.Getenv("NODE_STATE_DIR"),
-		panelURL: os.Getenv("CONTROL_PANEL_URL"), discoveryToken: os.Getenv("DISCOVERY_TOKEN"),
-		nodeToken: os.Getenv("NODE_TOKEN")}
-	if m.stateDir != "/var/lib/waylane-agent" || os.Getenv("ROOTLESS_SOCKET") != dockerSocket ||
-		m.panelURL == "" || ((m.discoveryToken == "") == (m.nodeToken == "")) {
-		return errors.New("invalid Agent state, socket or enrollment configuration")
+	m, err := managerFromEnv()
+	if err != nil {
+		return err
 	}
 	done, err := startDockerd(ctx)
 	if err != nil {

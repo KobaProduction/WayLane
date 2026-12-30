@@ -152,6 +152,9 @@ func TestDirectAgentTokenIdentityAndModeSelection(t *testing.T) {
 		}
 	}
 	freshDir := filepath.Join(t.TempDir(), "discovery")
+	if _, err := prepareIdentity(freshDir, "", ""); err == nil {
+		t.Fatal("fresh installation without credentials must not create an identity")
+	}
 	discovery, err := prepareIdentity(freshDir, "wl_disc_synthetic", "")
 	if err != nil || discovery.Registered || discovery.UUID == "" {
 		t.Fatalf("discovery identity: %+v %v", discovery, err)

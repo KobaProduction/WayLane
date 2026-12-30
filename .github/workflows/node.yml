@@ -118,6 +118,15 @@ jobs:
               parsed["services"]["agent"]["environment"]["DISCOVERY_TOKEN"] = "CREDENTIAL"
               configs.append(parsed)
           assert configs[0] == configs[1], "Classic/Discovery runtime divergence"
+          env.pop("DISCOVERY_TOKEN")
+          for manifest in ("docker-compose.yaml", "docker-compose.coolify.yaml"):
+              resumed = json.loads(subprocess.check_output(
+                  ["docker", "compose", "-p", "waylane-node-ci",
+                   "-f", f"deploy/node/discovery/{manifest}", "config", "--format", "json"],
+                  env=env, text=True,
+              ))
+              runtime = resumed["services"]["agent"]["environment"]
+              assert runtime["DISCOVERY_TOKEN"] == runtime["NODE_TOKEN"] == ""
           print("Both Node modes have identical Compose runtime/security")
           PYRUNTIME
       # Hosted Linux runners may forbid creation of nested user namespaces.

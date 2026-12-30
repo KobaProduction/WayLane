@@ -115,6 +115,33 @@ func (f *fakeDocker) has(head string) bool {
 	return false
 }
 
+func TestAgentEnrollmentEnvironment(t *testing.T) {
+	t.Setenv("NODE_STATE_DIR", "/var/lib/waylane-agent")
+	t.Setenv("ROOTLESS_SOCKET", dockerSocket)
+	t.Setenv("CONTROL_PANEL_URL", "https://panel.example.invalid")
+	for _, tc := range []struct {
+		name, discovery, direct string
+		wantError               bool
+	}{
+		{"resume", "", "", false},
+		{"discovery", "invitation", "", false},
+		{"classic", "", "direct", false},
+		{"conflicting credentials", "invitation", "direct", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DISCOVERY_TOKEN", tc.discovery)
+			t.Setenv("NODE_TOKEN", tc.direct)
+			m, err := managerFromEnv()
+			if (err != nil) != tc.wantError {
+				t.Fatalf("unexpected enrollment configuration result: %v", err)
+			}
+			if err == nil && (m.discoveryToken != tc.discovery || m.nodeToken != tc.direct) {
+				t.Fatal("configured credentials changed")
+			}
+		})
+	}
+}
+
 func TestEmbeddedRootlessDockerDetachesNetworkForHostContainers(t *testing.T) {
 	cmd := rootlessDockerdCommand(context.Background())
 	actual := strings.Join(cmd.Args, " ")

@@ -55,7 +55,7 @@ services:
       CONTROL_PANEL_URL: ${CONTROL_PANEL_URL:?}
       # Registration credential is mode-scoped; protect it in the runtime.
       # Keep agent-state persistent to retain identity between restarts.
-      DISCOVERY_TOKEN: ${DISCOVERY_TOKEN:?}
+      DISCOVERY_TOKEN: "${DISCOVERY_TOKEN:-}"
       NODE_TOKEN: ""
       # One authenticated WebSocket, binary Protobuf frames only.
       NODE_STATE_DIR: /var/lib/waylane-agent

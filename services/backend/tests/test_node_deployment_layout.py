@@ -103,10 +103,8 @@ def test_classic_and_discovery_share_identical_node_runtime_and_security():
         assert not {"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} & env.keys()
         assert "CONTROL_TRANSPORT" not in env and "GRPC_TARGET" not in env
         assert "NODE_NAME" not in env
-        required = "NODE_TOKEN" if mode == "classic" else "DISCOVERY_TOKEN"
-        empty = "DISCOVERY_TOKEN" if mode == "classic" else "NODE_TOKEN"
-        assert env[required] == "${" + required + ":?}"
-        assert env[empty] == ""
+        assert env["NODE_TOKEN"] == ("${NODE_TOKEN:?}" if mode == "classic" else "")
+        assert env["DISCOVERY_TOKEN"] == ("${DISCOVERY_TOKEN:-}" if mode == "discovery" else "")
         normalized = deepcopy(source)
         normalized["services"]["agent"]["environment"]["NODE_TOKEN"] = "CREDENTIAL"
         normalized["services"]["agent"]["environment"]["DISCOVERY_TOKEN"] = "CREDENTIAL"
@@ -131,8 +129,9 @@ def test_coolify_adapters_extend_own_generic_compose_and_redeclare_inputs():
         env = agent["environment"]
         assert env["CONTROL_PANEL_URL"] == "${CONTROL_PANEL_URL:?}"
         assert not {"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} & env.keys()
-        assert env["NODE_TOKEN"] == ("${NODE_TOKEN:?}" if mode == "classic" else "")
-        assert env["DISCOVERY_TOKEN"] == ("${DISCOVERY_TOKEN:?}" if mode == "discovery" else "")
+        base_env = _read(f"deploy/node/{mode}/docker-compose.yaml")["services"]["agent"]["environment"]
+        for key in ("NODE_TOKEN", "DISCOVERY_TOKEN"):
+            assert env[key] == base_env[key]
         assert "CONTROL_TRANSPORT" not in env and "GRPC_DEV_INSECURE" not in env
 
 def test_first_xray_demo_is_loopback_only_and_tcp_only():

@@ -77,7 +77,11 @@ it. Do not precreate a Classic identity.
 | Build Pack | Docker Compose |
 
 Set `CONTROL_PANEL_URL` to the trusted public HTTPS Panel origin and
-`DISCOVERY_TOKEN` to the protected `wl_disc_...` invitation.
+`DISCOVERY_TOKEN` to a protected `wl_disc_...` invitation for initial enrollment.
+After enrollment and a confirmed authenticated connection, remove the invitation
+binding from the application and revoke the invitation when no other installation
+needs it. Preserve `agent-state` on redeploy. A missing or unregistered identity
+requires a fresh valid invitation. Node rejects invalid stored credentials.
 `NODE_TOKEN` is always empty. HTTPS/WSS is mandatory. The
 node learns its own name from Linux `/etc/hostname`, and communicates
 over one outbound binary-Protobuf WSS connection. The panel must approve
@@ -289,7 +293,7 @@ state API before a public rollout.
 ## Runtime secrets and acceptance
 
 The only operator values are `CONTROL_PANEL_URL` (required HTTPS origin)
-and **exactly one** mode-specific secret:
+and **exactly one** mode-specific secret for initial installation:
 `DISCOVERY_TOKEN` (Discovery) or `NODE_TOKEN` (Classic).
 Never commit or expose the token to the image build. Coolify should store
 it as a protected, runtime-only secret; no placeholders with live values.
