@@ -533,6 +533,7 @@ class AgentBinarySession:
                 accepted = await record_blaze_report(
                     db, self.node_uuid, generation, report, session=self._session_id, verify_scopes=self._verified_scopes,
                     peer_samples=samples, on_usage=registration_changed,
+                    site_devices=self._peer_receipt.confirmed_sites() if self._peer_receipt and samples is not None else None,
                 )
                 if (accepted and self._peer_receipt and samples is not None
                         and str(report.peer_sync_id) == self._peer_receipt.sync_id):
@@ -905,6 +906,8 @@ class AgentBinarySession:
             if revision is None:
                 return
             grants = await tunnel_grants(db, profile, datetime.now(UTC))
+            if grants and "blazecore.peer-site.v1" not in self._session_capabilities:
+                grants = [grant for grant in grants if "site" not in grant]
             if grants and not report.can_meter_peers:
                 return
             await db.commit()
@@ -928,7 +931,7 @@ class AgentBinarySession:
         return revision
 
     async def _send_tunnel_peers(self, generation, report, revision, grants):
-        identities = [(g["inbound"], g["public_key"], g["allowed_ips"], g.get("peer_id")) for g in grants]
+        identities = [(g["inbound"], g["public_key"], g["allowed_ips"], g.get("peer_id"), g.get("site")) for g in grants]
         key = self._sync_key(generation, report, revision, identities)
         payload = {"profile_revision": revision, "peers": grants}
         attempt = await self._send_leases(

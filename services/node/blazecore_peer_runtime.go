@@ -48,7 +48,7 @@ func (s *livePeerSet) current(generation int, j blazeProfileJournal) bool {
 }
 
 func samePeer(a, b blazePeer) bool {
-	return a.peerLabels == b.peerLabels && a.Public == b.Public && a.Inbound == b.Inbound && slices.Equal(a.Addresses, b.Addresses)
+	return (a.Site == b.Site || (a.Site != nil && b.Site != nil && *a.Site == *b.Site)) && a.peerLabels == b.peerLabels && a.Public == b.Public && a.Inbound == b.Inbound && slices.Equal(a.Addresses, b.Addresses)
 }
 
 // A failed profile PUT leaves the old live peers in the Core. Preserve the
@@ -142,13 +142,16 @@ func (d *blazeCoreDriver) installPeers(ctx context.Context, state blazeState, m 
 		}
 	}
 	if !unchanged {
-		hot, err := m.hotPeerAPI(ctx)
+		caps, err := m.peerCapabilities(ctx)
 		if err != nil {
 			return err
 		}
-		if hot {
+		if caps.Peers != nil {
+			if *caps.Peers != 1 {
+				return errBlazeUnsupported
+			}
 			j.PeerHot = true
-			if err := d.syncHotPeers(ctx, base, m, rt, j, peers); err != nil {
+			if err := d.syncHotPeers(ctx, base, m, rt, j, peers, caps); err != nil {
 				return err
 			}
 		} else {

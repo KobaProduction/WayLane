@@ -11,14 +11,68 @@ import (
 	"time"
 )
 
+const blazePeerSiteCapability = "blazecore.peer-site.v1"
 const blazePeerCapability = "blazecore.wireguard-peers.v2"
+
+type peerSite struct {
+	Revision  uint64 `json:"revision"`
+	Endpoint  string `json:"endpoint"`
+	Keepalive uint16 `json:"persistent_keepalive"`
+}
+
+func (peer blazePeer) validSite() bool {
+	if peer.Site == nil {
+		return true
+	}
+	if peer.Peer == "" || !peer.peerLabels.valid() {
+		return false
+	}
+	if peer.Site.Endpoint == "" {
+		return true
+	}
+	ep, err := netip.ParseAddrPort(peer.Site.Endpoint)
+	return err == nil && ep.Port() > 0 && ep.Addr().Zone() == "" && ep.Addr().IsGlobalUnicast() && !ep.Addr().Is4In6()
+}
+
+func (pool *peerPool) addSiteRoute(prefix netip.Prefix) error {
+	if pool.protocol["traffic"] != "raw_ip" || prefix != prefix.Masked() || !prefix.Addr().IsPrivate() {
+		return errBlazeRejected
+	}
+	minBits := 7
+	if prefix.Addr().Is4() {
+		switch prefix.Addr().As4()[0] {
+		case 10:
+			minBits = 8
+		case 172:
+			minBits = 12
+		default:
+			minBits = 16
+		}
+	}
+	if prefix.Bits() < minBits {
+		return errBlazeRejected
+	}
+	for _, existing := range pool.networks {
+		if existing.Overlaps(prefix) {
+			return errBlazeRejected
+		}
+	}
+	for _, existing := range pool.routes {
+		if existing.Overlaps(prefix) {
+			return errBlazeRejected
+		}
+	}
+	pool.routes = append(pool.routes, prefix)
+	return nil
+}
 
 type blazePeer struct {
 	peerLabels
-	Inbound   string   `json:"inbound"`
-	Public    string   `json:"public_key"`
-	Addresses []string `json:"allowed_ips"`
-	Expires   int64    `json:"expires_at"`
+	Inbound   string    `json:"inbound"`
+	Public    string    `json:"public_key"`
+	Addresses []string  `json:"allowed_ips"`
+	Expires   int64     `json:"expires_at"`
+	Site      *peerSite `json:"site,omitempty"`
 }
 
 type blazePeerSync struct {
@@ -50,7 +104,7 @@ func decodePeerSync(message *controlEnvelope, now time.Time) (blazePeerSync, err
 	for _, peer := range wire.Peers {
 		key, err := base64.StdEncoding.Strict().DecodeString(peer.Public)
 		if err != nil || len(key) != 32 || base64.StdEncoding.EncodeToString(key) != peer.Public || bytes.Equal(key, make([]byte, 32)) ||
-			!peer.peerLabels.valid() || peer.Inbound == "" || len(peer.Inbound) > 128 || len(peer.Addresses) == 0 || len(peer.Addresses) > 16 ||
+			!peer.peerLabels.valid() || !peer.validSite() || peer.Inbound == "" || len(peer.Inbound) > 128 || len(peer.Addresses) == 0 || len(peer.Addresses) > 16 ||
 			peer.Expires <= now.Unix() || peer.Expires > now.Unix()+maxBlazeLeaseSeconds {
 			return wire, errBlazeRejected
 		}
@@ -153,12 +207,18 @@ func (pool *peerPool) permits(ip netip.Addr) bool {
 }
 
 func (pool *peerPool) add(peer blazePeer) error {
-	if pool.keys[peer.Public] {
+	if pool.keys[peer.Public] || !peer.validSite() {
 		return errBlazeRejected
 	}
 	pool.keys[peer.Public] = true
-	for _, cidr := range peer.Addresses {
+	for i, cidr := range peer.Addresses {
 		prefix, err := netip.ParsePrefix(cidr)
+		if peer.Site != nil && i > 0 {
+			if err != nil || pool.addSiteRoute(prefix) != nil {
+				return errBlazeRejected
+			}
+			continue
+		}
 		if err != nil || prefix.Bits() != prefix.Addr().BitLen() || !pool.permits(prefix.Addr()) {
 			return errBlazeRejected
 		}
@@ -188,6 +248,9 @@ func peerCandidate(base []byte, peers []blazePeer) ([]byte, error) {
 		}
 		if err := pool.add(peer); err != nil {
 			return nil, err
+		}
+		if peer.Site != nil {
+			return nil, errBlazeUnsupported
 		}
 		pool.protocol["peers"] = append(pool.protocol["peers"].([]any), map[string]any{
 			"public_key": peer.Public, "allowed_ips": peer.Addresses,

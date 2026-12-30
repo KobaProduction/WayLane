@@ -73,8 +73,11 @@ def test_revision_map_cli_keeps_product_user_unavailable():
 
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
-    current_head = "a61d4203e9bc"
-    recent_history = (current_head, "f1b3d58c0a62", "e9c81ac77042", "abc3251fb97d", "eb08fa52b3c9", "da9e42106c15", "ce8a4b032e21")
+    current_head = "0b6d733c5ca4"
+    recent_history = (
+        current_head, "a61d4203e9bc", "f1b3d58c0a62", "e9c81ac77042",
+        "abc3251fb97d", "eb08fa52b3c9", "da9e42106c15", "ce8a4b032e21",
+    )
     catalog_revision = "af2d81b54ce9"
     links_revision = "ce4da1f29087"
     owner_revision = "ab3c8f19a042"

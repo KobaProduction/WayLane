@@ -84,6 +84,14 @@ previous measurements. Shared proxy traffic stays at subscription level.
 Devices without matching samples omit the breakdown. This history is
 independent of quota resets and never changes billing or public feeds.
 Only the owner can drill down to a peer on a specific node and subscription.
+[Imported static devices](../wgdashboard-import.md) carry a separate dated
+WGDashboard snapshot. Its counters never enter the hourly series or quota.
+Staging preserves the applied configuration until the listener can accept
+managed peers. After handoff the panel authorizes devices using subscription
+and group admission, checks the access generation, and sends site routes and
+endpoint settings to capable Nodes. The owner can edit the device settings
+with a revision precondition. A fresh matching receipt confirms the change. `tests/test_wgdashboard_import.py` covers
+matching, replay and separation of archive counters from device measurements.
 Synthetic coverage lives in `tests/test_traffic_ranking.py` (backend),
 `tests/integration-subscription-access.mjs` and `tests/statistics-split-routes.mjs`
 (frontend). Physical client acceptance remains separate.

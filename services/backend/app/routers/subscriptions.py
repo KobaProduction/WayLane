@@ -34,6 +34,8 @@ from app.models.subscription_models import (
     SubscriptionsUsageBreakdownQuery,
     SubscriptionsUsageQuery,
     SubscriptionUpdateChart,
+    WireGuardDeviceUpdate,
+    WireGuardSnapshot,
 )
 from app.operation.permissions import (
     PermissionDenied,
@@ -63,6 +65,7 @@ from app.subscription.adapters.standalone_editor import (
     save_standalone_note,
     standalone_version,
 )
+from app.subscription.adapters.wireguard_devices import update_peer
 from app.subscription.application.entitlement import update_entitlement as apply_entitlement
 from app.subscription.application.group_selection import GroupSelectionHidden
 from app.subscription.application.link_edits import LinkCollision, update_links
@@ -84,6 +87,7 @@ from app.subscription.domain.entitlement import (
 from app.subscription.domain.link_edits import InvalidRetainedLink, LinkEdit, LinkRotated, LinkVersion
 from app.subscription.domain.policy import PolicyRejected, PolicyRejection, PolicyUpdate
 from app.subscription.public_url import issue_public_subscription_url
+from app.wireguard_import.domain import SnapshotMismatch
 
 from .authentication import get_current, require_permission
 from .dependencies.subscription_owner import can_browse_owners, catalog_owner
@@ -189,6 +193,7 @@ class SubscriptionPolicyChange(BaseModel):
 
 class SubscriptionDevice(BaseModel):
     tunnel_traffic: DeviceTunnelTraffic | None = None
+    wireguard_snapshot: WireGuardSnapshot | None = None
     wireguard_addresses: list[str] = Field(default_factory=list)
     wireguard_public_key: str | None = None
     hwid: str
@@ -642,10 +647,34 @@ async def get_subscription_devices(
     result = await _admin_device_operation().get_subscription_hwids(
         db, subscription_uuid=subscription.uuid, admin=admin
     )
+    for device in result.hwids:
+        if device.wireguard_snapshot:
+            device.wireguard_snapshot.can_edit = admin.is_owner and can_edit_standalone(admin, subscription)
     return SubscriptionDeviceList(
         devices=[SubscriptionDevice.model_validate(device.model_dump(exclude={"id"})) for device in result.hwids],
         count=result.count,
     )
+
+
+@router.put("/{subscription_uuid}/devices/{hwid}/wireguard", status_code=204)
+async def update_wireguard_device(
+    subscription_uuid: UUID,
+    hwid: str,
+    body: WireGuardDeviceUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
+):
+    if not admin.is_owner:
+        raise HTTPException(status_code=403, detail="Only the owner can change WireGuard routes")
+    subscription = await _find_subscription(db, subscription_uuid, admin, resource="hwids", action="read")
+    if not can_edit_standalone(admin, subscription):
+        raise HTTPException(403, "This subscription is not editable by the panel operator")
+    try:
+        if not await update_peer(db, subscription_uuid, hwid, body.model_dump()):
+            raise HTTPException(status_code=404, detail="Unknown WireGuard device")
+        await db.commit()
+    except SnapshotMismatch as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
 
 
 @router.delete("/{subscription_uuid}/devices/{hwid}")

@@ -651,6 +651,18 @@
   "allStatuses": "All Statuses",
   "status": "Status",
   "peerTraffic": {
+    "archive": "WGDashboard archive as of {{date}}",
+    "settings": "WireGuard settings",
+    "node": "On the node",
+    "client": "On the device",
+    "enabled": "Allow connection",
+    "address": "Device address (CIDR)",
+    "networks": "Networks behind the device, comma separated",
+    "clientHint": "Copy the saved settings into the client and keep its existing keys. WireGuard does not update them automatically.",
+    "copy": "Saved client settings",
+    "failed": "Check for invalid addresses or overlapping routes. Reopen this device if the data has changed.",
+    "confirmed": "Node confirmed device settings",
+    "pending": "Settings are stored in the panel. Until the node confirms peer management, the current core configuration controls access.",
     "peer": "Peer",
     "history": "WireGuard / AmneziaWG history · Peers {{peers}}",
     "chart": "Show peer chart"

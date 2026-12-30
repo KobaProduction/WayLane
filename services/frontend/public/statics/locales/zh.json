@@ -677,6 +677,18 @@
   "allStatuses": "所有状态",
   "status": "状态",
   "peerTraffic": {
+    "archive": "WGDashboard 存档（截至 {{date}}）",
+    "settings": "WireGuard 设置",
+    "node": "节点端",
+    "client": "设备端",
+    "enabled": "允许连接",
+    "address": "设备地址 (CIDR)",
+    "networks": "设备后方的网络，用逗号分隔",
+    "clientHint": "将已保存的参数复制到客户端，保留现有密钥。WireGuard 不会自动更新配置。",
+    "copy": "已保存的客户端参数",
+    "failed": "请检查地址和网络冲突。数据已更改时请重新打开设备。",
+    "confirmed": "节点已确认设备设置",
+    "pending": "参数保存在面板中。在节点确认接管对等端之前，访问仍由当前内核配置控制。",
     "peer": "对等端",
     "history": "WireGuard / AmneziaWG 历史流量 · {{peers}} 个对等端",
     "chart": "显示对等端图表"

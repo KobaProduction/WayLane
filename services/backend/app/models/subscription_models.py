@@ -1,9 +1,10 @@
 from datetime import datetime as dt
 from enum import Enum
+from ipaddress import ip_address, ip_network
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.db.models import DataLimitResetStrategy, SubscriptionStatus
 from app.models.admin import AdminBase, AdminContactInfo
@@ -349,8 +350,67 @@ class DeviceTunnelTraffic(BaseModel):
     peers: int
 
 
+class WireGuardDeviceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    revision: int = Field(ge=1)
+    enabled: bool
+    routes: list[str] = Field(min_length=1, max_length=16)
+    peer_endpoint: str = Field(max_length=128)
+    peer_keepalive: int = Field(ge=0, le=65535)
+    remote_endpoint: str = Field(max_length=255, pattern=r"^[a-zA-Z0-9._:\[\]-]*$")
+    dns: str = Field(max_length=512)
+    client_routes: str = Field(max_length=2048)
+    mtu: int = Field(ge=576, le=65535)
+    keepalive: int = Field(ge=0, le=65535)
+
+    @field_validator("routes")
+    @classmethod
+    def networks(cls, values: list[str]) -> list[str]:
+        return [str(ip_network(v)) for v in values]
+
+    @field_validator("peer_endpoint")
+    @classmethod
+    def endpoint(cls, value: str) -> str:
+        if not value:
+            return ""
+        host, _, port = value.rpartition(":")
+        address = ip_address(host.removeprefix("[").removesuffix("]"))
+        if (not port.isdecimal() or not 1 <= int(port) <= 65535 or "%" in host
+                or address.is_multicast or address.is_unspecified or address.is_loopback or address.is_link_local):
+            raise ValueError("Invalid WireGuard endpoint")
+        return f"[{address}]:{int(port)}" if address.version == 6 else f"{address}:{int(port)}"
+
+    @field_validator("dns", "client_routes")
+    @classmethod
+    def addresses(cls, value: str, info: ValidationInfo) -> str:
+        parse = ip_address if info.field_name == "dns" else ip_network
+        if "%" in value:
+            raise ValueError("Unexpected scope")
+        return ", ".join(str(parse(part.strip())) for part in value.split(",")) if value else ""
+
+
+class WireGuardSnapshot(BaseModel):
+    enabled: bool
+    revision: int
+    peer_endpoint: str
+    peer_keepalive: int
+    can_edit: bool = False
+    confirmed: bool = False
+    node_uuid: UUID
+    inbound_tag: str
+    snapshot_at: dt
+    dns: str
+    client_routes: str
+    remote_endpoint: str
+    mtu: int
+    keepalive: int
+    traffic: DeviceTunnelTraffic | None = None
+
+
 class SubscriptionHWIDResponse(BaseModel):
     tunnel_traffic: DeviceTunnelTraffic | None = None
+    wireguard_snapshot: WireGuardSnapshot | None = None
     wireguard_addresses: list[str] = Field(default_factory=list)
     wireguard_public_key: str | None = None
     id: int

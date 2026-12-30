@@ -21,15 +21,9 @@ func (p peerLabels) valid() bool {
 }
 
 func (m blazeManagement) supportsPeerTraffic(ctx context.Context) (bool, error) {
-	var raw json.RawMessage
-	if err := m.request(ctx, http.MethodGet, "/v1/runtime/capabilities", nil, &raw); err != nil {
+	caps, err := m.peerCapabilities(ctx)
+	if err != nil {
 		return false, err
-	}
-	var caps struct {
-		Traffic uint64 `json:"traffic_stats"`
-	}
-	if json.Unmarshal(raw, &caps) != nil {
-		return false, errBlazeRejected
 	}
 	return caps.Traffic == 1, nil
 }

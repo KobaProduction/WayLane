@@ -12,6 +12,12 @@ export const getSubscriptionGroups = (search: string, limit: number, offset: num
   fetcher<SubscriptionGroups>('/api/subscriptions/group-options', { query: { search, limit, offset, for_catalog: forCatalog || undefined }, signal })
 export const patchProductSubscription = (uuid: string, data: ProductSubscriptionPatch) =>
   fetcher<Subscription>(`/api/subscriptions/${encodeURIComponent(uuid)}`, { method: 'PATCH', body: data, retry: 0 })
+export const updateDevicePeer = (uuid: string, hwid: string, body: {
+  revision: number; enabled: boolean; routes: string[]; peer_endpoint: string; peer_keepalive: number
+  remote_endpoint: string; dns: string; client_routes: string; mtu: number; keepalive: number
+}) => fetcher<void>(`/api/subscriptions/${encodeURIComponent(uuid)}/devices/${encodeURIComponent(hwid)}/wireguard`,
+  { method: 'PUT', body, retry: 0 })
+
 export const getProductSubscriptionDevices = (uuid: string) => fetcher<ProductDeviceList>(`/api/subscriptions/${uuid}/devices`)
 export const createProductSubscription = (data: ProductSubscriptionCreate) =>
   fetcher<Subscription>('/api/subscriptions', { method: 'POST', body: data })

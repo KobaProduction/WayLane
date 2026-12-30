@@ -10,6 +10,7 @@ class PeerBinding:
     device: str
     inbound: str
     expires: int
+    site_revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +26,8 @@ class PeerReceipt:
     @classmethod
     def issued(cls, sync_id, generation, epoch, runtime, revision, grants, previous, now: int):
         active = {
-            g["peer_id"]: PeerBinding(UUID(g["subject_id"]), g["device_id"], g["inbound"], g["expires_at"])
+            g["peer_id"]: PeerBinding(UUID(g["subject_id"]), g["device_id"], g["inbound"], g["expires_at"],
+                                      g.get("site", {}).get("revision"))
             for g in grants
         }
         retired = {}
@@ -35,6 +37,9 @@ class PeerReceipt:
             known = previous.retired | previous.active
             retired = {k: v for k, v in known.items() if k not in active and v.expires > now}
         return cls(sync_id, generation, epoch, runtime, revision, active, retired)
+
+    def confirmed_sites(self) -> dict[str, tuple[int, int]]:
+        return {b.device: (b.site_revision, b.expires) for b in self.active.values() if b.site_revision is not None}
 
     def matches(self, generation, epoch, runtime, revision, sync_id):
         return (generation, epoch, runtime, revision, sync_id) == (

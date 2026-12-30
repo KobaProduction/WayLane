@@ -532,7 +532,7 @@ async def advance_cursor(db, previous, key, state, up, down, expires, now):
 
 
 async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int, report: BlazeAccessReport,
-                              *, session: str | None = None, verify_scopes=None, peer_samples=None, on_usage=None) -> bool:
+                              *, session: str | None = None, verify_scopes=None, peer_samples=None, on_usage=None, site_devices=None) -> bool:
     sync_id = str(report.applied_sync_id) if report.applied_sync_id is not None else None
     snapshot = UsageSnapshot(
         report.revision, sync_id, report.runtime_generation,
@@ -541,7 +541,7 @@ async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int,
     observation = None
     if session:
         observation = {"session": session, "epoch": str(report.epoch), "generation": generation,
-                       "peer_traffic_ready": report.can_meter_peers,
+                       "peer_traffic_ready": report.can_meter_peers, "site_devices": site_devices or {},
                        "document_revision": report.peer_document_revision, "peer_revision": report.peer_profile_revision,
                        "runtime_generation": report.runtime_generation, "at": datetime.now(UTC).timestamp()}
     store = SqlUsageStore(db, node_uuid, generation, str(report.epoch), observation=observation,

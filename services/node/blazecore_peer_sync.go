@@ -47,10 +47,11 @@ func (owners peerOwners) save(base string) error {
 }
 
 type peerTarget struct {
-	id     string
-	static peerKeys
-	owned  peerKeys
-	want   map[string]peerEntry
+	id      string
+	traffic string
+	static  peerKeys
+	owned   peerKeys
+	want    map[string]peerEntry
 }
 
 func peerTargets(raw []byte, servers []peerServer, owners peerOwners, peers []blazePeer) ([]peerTarget, error) {
@@ -82,12 +83,19 @@ func peerTargets(raw []byte, servers []peerServer, owners peerOwners, peers []bl
 		if err != nil {
 			return nil, err
 		}
-		target := peerTarget{server.ID, maps.Clone(pool.keys), owned, map[string]peerEntry{}}
+		if !server.matchesTraffic(nativeString(pool.protocol["traffic"])) {
+			return nil, errBlazeConflict
+		}
+		target := peerTarget{id: server.ID, traffic: server.Traffic, static: maps.Clone(pool.keys), owned: owned, want: map[string]peerEntry{}}
 		for _, peer := range pending {
 			if err := pool.add(peer); err != nil {
 				return nil, err
 			}
-			target.want[peer.Public] = peerEntry{peer.peerLabels, peer.Public, peer.Addresses}
+			entry := peerEntry{peerLabels: peer.peerLabels, Public: peer.Public, Addresses: peer.Addresses}
+			if peer.Site != nil {
+				entry.Endpoint, entry.Keepalive = peer.Site.Endpoint, peer.Site.Keepalive
+			}
+			target.want[peer.Public] = entry
 		}
 		targets = append(targets, target)
 		delete(requested, server.Tag)
@@ -143,7 +151,7 @@ func (m blazeManagement) applyPeerTarget(ctx context.Context, rt blazeRuntimeSna
 	return nil
 }
 
-func (d *blazeCoreDriver) syncHotPeers(ctx context.Context, base string, m blazeManagement, rt blazeRuntimeSnapshot, j blazeProfileJournal, peers []blazePeer) error {
+func (d *blazeCoreDriver) syncHotPeers(ctx context.Context, base string, m blazeManagement, rt blazeRuntimeSnapshot, j blazeProfileJournal, peers []blazePeer, caps peerCapabilities) error {
 	raw, err := readReplacementConfig(base)
 	expected := j.peerBaseline()
 	if *rt.Generation != j.NativeGeneration {
@@ -169,6 +177,11 @@ func (d *blazeCoreDriver) syncHotPeers(ctx context.Context, base string, m blaze
 	targets, err := peerTargets(raw, servers, owners, peers)
 	if err != nil {
 		return err
+	}
+	for _, target := range targets {
+		if target.traffic == "raw_ip" && len(target.want) != 0 && (caps.RawIP != 1 || caps.Traffic != 1) {
+			return errBlazeUnsupported
+		}
 	}
 	j.PeerPending, j.PeerHot = true, true
 	if err := saveBlazeProfileJournal(base, j); err != nil {

@@ -17,7 +17,20 @@ type peerServer struct {
 	ID       string  `json:"server_id"`
 	Tag      string  `json:"tag"`
 	Protocol string  `json:"protocol"`
+	Traffic  string  `json:"traffic"`
 	Revision *uint64 `json:"revision"`
+}
+
+func (server peerServer) matchesTraffic(mode string) bool {
+	// Older directories omit the mode and support only tcp_udp.
+	switch mode {
+	case "", "tcp_udp":
+		return server.Traffic == "" || server.Traffic == "tcp_udp"
+	case "raw_ip":
+		return server.Traffic == "raw_ip"
+	default:
+		return false
+	}
 }
 
 type peerDirectory struct {
@@ -36,13 +49,13 @@ type peerEntry struct {
 	peerLabels
 	Public    string   `json:"public_key"`
 	Addresses []string `json:"allowed_ips"`
+	Endpoint  string   `json:"endpoint,omitempty"`
+	Keepalive uint16   `json:"persistent_keepalive,omitempty"`
 }
 
 type peerRecord struct {
 	peerEntry
-	PSK       bool    `json:"has_pre_shared_key"`
-	Keepalive uint64  `json:"persistent_keepalive"`
-	Endpoint  *string `json:"endpoint"`
+	PSK bool `json:"has_pre_shared_key"`
 }
 
 type peerVersion struct {
@@ -54,7 +67,8 @@ type peerVersion struct {
 
 type peerSnapshot struct {
 	peerVersion
-	Peers []peerRecord `json:"peers"`
+	Traffic string       `json:"traffic"`
+	Peers   []peerRecord `json:"peers"`
 }
 
 type peerDelta struct {
@@ -63,24 +77,22 @@ type peerDelta struct {
 	Revoke []string    `json:"revoke,omitempty"`
 }
 
-func (m blazeManagement) hotPeerAPI(ctx context.Context) (bool, error) {
+type peerCapabilities struct {
+	Peers   *uint64 `json:"wireguard_peers"`
+	RawIP   uint64  `json:"wireguard_peers_raw_ip"`
+	Traffic uint64  `json:"traffic_stats"`
+}
+
+func (m blazeManagement) peerCapabilities(ctx context.Context) (peerCapabilities, error) {
+	var caps peerCapabilities
 	var raw json.RawMessage
 	if err := m.request(ctx, http.MethodGet, "/v1/runtime/capabilities", nil, &raw); err != nil {
-		return false, err
-	}
-	var caps struct {
-		Peers *uint64 `json:"wireguard_peers"`
+		return caps, err
 	}
 	if err := json.Unmarshal(raw, &caps); err != nil || string(raw) == "null" {
-		return false, errBlazeRejected
+		return caps, errBlazeRejected
 	}
-	if caps.Peers == nil {
-		return false, nil
-	}
-	if *caps.Peers != 1 {
-		return false, errBlazeUnsupported
-	}
-	return true, nil
+	return caps, nil
 }
 
 func (m blazeManagement) peerDirectory(ctx context.Context, rt blazeRuntimeSnapshot) ([]peerServer, error) {
@@ -131,6 +143,9 @@ func (d peerDelta) empty() bool { return len(d.Upsert) == 0 && len(d.Revoke) == 
 // by the static profile is no longer ours, even if its old receipt was lost.
 func (target peerTarget) diff(snapshot peerSnapshot) (peerDelta, error) {
 	delta := peerDelta{peerVersion: snapshot.peerVersion}
+	if target.traffic != snapshot.Traffic {
+		return delta, errBlazeConflict
+	}
 	found := make(map[string]bool)
 	for _, record := range snapshot.Peers {
 		key := record.Public
@@ -147,7 +162,7 @@ func (target peerTarget) diff(snapshot peerSnapshot) (peerDelta, error) {
 		}
 		if !wanted {
 			delta.Revoke = append(delta.Revoke, key)
-		} else if record.peerLabels != entry.peerLabels || !slices.Equal(entry.Addresses, record.Addresses) || record.PSK || record.Endpoint != nil || record.Keepalive != 0 {
+		} else if record.peerLabels != entry.peerLabels || !slices.Equal(entry.Addresses, record.Addresses) || record.PSK || record.Endpoint != entry.Endpoint || record.Keepalive != entry.Keepalive {
 			delta.Upsert = append(delta.Upsert, entry)
 		}
 	}

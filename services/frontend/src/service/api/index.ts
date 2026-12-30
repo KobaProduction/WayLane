@@ -4992,7 +4992,26 @@ export interface SubscriptionDevice {
   os_version: string | null;
   tunnel_traffic?: DeviceTunnelTraffic | null;
   wireguard_addresses?: string[];
+  wireguard_snapshot?: WireGuardSnapshot | null;
   wireguard_public_key?: string | null;
+}
+
+export interface WireGuardSnapshot {
+  can_edit?: boolean;
+  confirmed?: boolean;
+  enabled: boolean;
+  revision: number;
+  peer_endpoint: string;
+  peer_keepalive: number;
+  client_routes: string;
+  dns: string;
+  remote_endpoint: string;
+  inbound_tag: string;
+  keepalive: number;
+  mtu: number;
+  node_uuid: string;
+  snapshot_at: string;
+  traffic?: DeviceTunnelTraffic | null;
 }
 
 export interface SubscriptionDeviceList {

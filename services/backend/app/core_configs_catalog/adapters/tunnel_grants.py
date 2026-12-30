@@ -29,6 +29,7 @@ from app.db.models import (
     SubscriptionHWID,
     blazecore_saved_configs as saved,
     wireguard_device_leases as leases,
+    wireguard_peer_imports as imported,
 )
 from app.db.tunnel_identity import tunnel_device_id
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
@@ -58,21 +59,41 @@ def _inventory(blob: str) -> dict[tuple[str, str], _ListenerPool]:
     return result
 
 
-def _bindings(tags, now):
-    device = SubscriptionHWID
-    rank = func.dense_rank().over(partition_by=device.subscription_uuid, order_by=device.id)
-    owned = select(leases, device.subscription_uuid, device.created_at.label("registered_at"), rank.label("slot")).join(
-        device, device.id == leases.c.device_id,
+def _owned_devices():
+    d, peer = SubscriptionHWID, imported.c
+    rank = func.dense_rank().over(partition_by=d.subscription_uuid, order_by=d.id)
+    return (
+        select(d.id.label("device_id"), d.subscription_uuid, d.created_at.label("registered_at"), rank.label("slot"),
+               leases.c.network, leases.c.key_seed, leases.c.address, peer.public_key, peer.routes, peer.peer_endpoint,
+               peer.peer_keepalive, peer.node_uuid, peer.inbound_tag.label("bound_tag"), peer.enabled, peer.generation, peer.revision)
+        .select_from(d).outerjoin(imported, peer.device_id == d.id).outerjoin(leases, leases.c.device_id == d.id)
+        .where((peer.device_id.is_not(None)) | (leases.c.device_id.is_not(None)))
     ).subquery()
+
+
+def _bindings(tags, now, node):
+    owned = _owned_devices()
     pairs = admitted_subscription_pairs(now).where(ProxyInbound.tag.in_(tags)).distinct().subquery()
+    external = (owned.c.node_uuid == node) & (owned.c.bound_tag == pairs.c.inbound_tag)
+    external &= owned.c.enabled & (owned.c.generation == Subscription.access_generation)
     return (
         select(pairs.c.inbound_tag, owned, Subscription.access_nonce, Subscription._expire.label("deadline"),
                Subscription.hwid_limit, AdminRole.hwid.label("role_policy"))
         .select_from(pairs).join(Subscription, Subscription.uuid == pairs.c.subscription_uuid)
         .join(owned, owned.c.subscription_uuid == Subscription.uuid)
         .outerjoin(Admin, Admin.id == Subscription.admin_id).outerjoin(AdminRole, AdminRole.id == Admin.role_id)
+        .where(owned.c.public_key.is_(None) | external)
         .order_by(owned.c.device_id, pairs.c.inbound_tag, owned.c.network)
     )
+
+
+def _pool(row, zones):
+    if not row.public_key:
+        return zones.get((row.inbound_tag, row.network))
+    for (tag, _), zone in zones.items():
+        if tag == row.inbound_tag and not zone.routes and peer_host_offset(zone.network, zone.reserved, row.routes[0]) is not None:
+            return zone
+    return None
 
 
 def _authorized(row, policy, zone: _ListenerPool | None) -> bool:
@@ -82,15 +103,17 @@ def _authorized(row, policy, zone: _ListenerPool | None) -> bool:
     limit = tunnel_device_limit(policy.wireguard_device_limit, device_limit(row.hwid_limit, effective))
     if not effective or not effective.enabled or row.slot > limit:
         return False
-    return peer_host_offset(zone.network, zone.reserved, row.address, zone.routes) is not None
+    return bool(row.public_key) or peer_host_offset(zone.network, zone.reserved, row.address, zone.routes) is not None
 
 
 def _grant(row, expiry: int, config_id: str) -> dict:
-    _, public = device_keys(row.key_seed, row.access_nonce)
+    public = row.public_key or device_keys(row.key_seed, row.access_nonce)[1]
     grant = {"inbound": row.inbound_tag, "public_key": public, "allowed_ips": [], "expires_at": expiry}
     device = tunnel_device_id(row.subscription_uuid, row.device_id, row.registered_at)
     grant.update(subject_id=str(row.subscription_uuid), device_id=device.hex,
                  peer_id=uuid5(device, f"{config_id}:{row.inbound_tag}").hex)
+    if row.public_key:
+        grant["site"] = {"endpoint": row.peer_endpoint, "persistent_keepalive": row.peer_keepalive, "revision": row.revision}
     return grant
 
 
@@ -104,7 +127,7 @@ async def tunnel_grants(db: AsyncSession, profile, now: datetime) -> list[dict] 
         return []
     policy = await hwid_settings()
     tags = {tag for tag, _ in zones}
-    rows = await db.stream(_bindings(tags, now))
+    rows = await db.stream(_bindings(tags, now, profile.get("node_uuid")))
     try:
         return await _project_stream(rows, zones, policy, now, profile["source_config_id"])
     finally:
@@ -115,7 +138,7 @@ async def _project_stream(rows, zones, policy, now, config_id):
     grants = {}
     async for row in rows:
         expiry = lease_expiry(now, row.deadline)
-        zone = zones.get((row.inbound_tag, row.network))
+        zone = _pool(row, zones)
         if expiry is None or not _authorized(row, policy, zone):
             continue
         key = row.inbound_tag, row.device_id
@@ -126,5 +149,5 @@ async def _project_stream(rows, zones, policy, now, config_id):
                 logger.error("WireGuard peer capacity exceeded after profile change (%d)", MAX_PEERS)
                 break
             grants[key] = _grant(row, expiry, config_id)
-        grants[key]["allowed_ips"].append(row.address)
+        grants[key]["allowed_ips"].extend(row.routes if row.public_key else [row.address])
     return list(grants.values())

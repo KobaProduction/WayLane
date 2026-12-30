@@ -63,7 +63,7 @@ func TestBlazePeerOverlayRejectsUnownedRoutes(t *testing.T) {
 	_, public := testPeerKeys(t)
 	_, manual := testPeerKeys(t)
 	base := []byte(fmt.Sprintf(`{"version":1,"inbounds":{"a":{"listen":"127.0.0.1:51820","protocol":{"type":"wireguard","addresses":["10.77.0.1/16"],"peers":[{"public_key":"%s","allowed_ips":["10.77.0.2/32"]}]}}}}`, manual))
-	valid := blazePeer{peerLabels{}, "a", public, []string{"10.77.0.3/32"}, time.Now().Unix() + 60}
+	valid := blazePeer{peerLabels{}, "a", public, []string{"10.77.0.3/32"}, time.Now().Unix() + 60, nil}
 	if _, err := peerCandidate(base, []blazePeer{valid}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestBlazePeerOverlayRejectsUnownedRoutes(t *testing.T) {
 func TestBlazePeerOverlayAtomicFragments(t *testing.T) {
 	now := time.Now()
 	_, public := testPeerKeys(t)
-	peer := blazePeer{peerLabels{}, "wg", public, []string{"10.77.0.2/32"}, now.Unix() + 60}
+	peer := blazePeer{peerLabels{}, "wg", public, []string{"10.77.0.2/32"}, now.Unix() + 60, nil}
 	frame := func(part int, id string, size int) *controlEnvelope {
 		t.Helper()
 		records := make([]blazePeer, size)
@@ -224,10 +224,10 @@ func peerClient(t *testing.T, dir, tag string, port int, server string, awg map[
 	cfg := filepath.Join(dir, tag+".json")
 	peerDoc(t, cfg, doc)
 	peerProcess(t, cfg)
-	return blazePeer{peerLabels{}, tag, public, []string{ip}, time.Now().Unix() + 75}, path
+	return blazePeer{peerLabels{}, tag, public, []string{ip}, time.Now().Unix() + 75, nil}, path
 }
 
-func peerEcho(path string, port int, wait time.Duration) (net.Conn, error) {
+func peerConnect(path string, address [4]byte, port int, wait time.Duration) (net.Conn, error) {
 	c, err := net.DialTimeout("unix", path, wait)
 	if err != nil {
 		return nil, err
@@ -236,14 +236,25 @@ func peerEcho(path string, port int, wait time.Duration) (net.Conn, error) {
 	c.Write([]byte{5, 1, 0})
 	response := make([]byte, 10)
 	if _, err = io.ReadFull(c, response[:2]); err == nil {
-		c.Write([]byte{5, 1, 0, 1, 127, 0, 0, 1, byte(port >> 8), byte(port)})
+		c.Write([]byte{5, 1, 0, 1, address[0], address[1], address[2], address[3], byte(port >> 8), byte(port)})
 		_, err = io.ReadFull(c, response)
 	}
-	if err == nil && response[1] == 0 {
-		c.Write([]byte("X"))
-		if _, err = io.ReadFull(c, response[:1]); err == nil && response[0] == 'X' {
-			return c, nil
-		}
+	if err != nil || response[1] != 0 {
+		c.Close()
+		return nil, fmt.Errorf("SOCKS connection failed: %v", err)
+	}
+	return c, nil
+}
+
+func peerEcho(path string, port int, wait time.Duration) (net.Conn, error) {
+	c, err := peerConnect(path, [4]byte{127, 0, 0, 1}, port, wait)
+	if err != nil {
+		return nil, err
+	}
+	response := make([]byte, 1)
+	c.Write([]byte("X"))
+	if _, err = io.ReadFull(c, response); err == nil && response[0] == 'X' {
+		return c, nil
 	}
 	c.Close()
 	return nil, fmt.Errorf("no echo: %v", err)
@@ -280,8 +291,12 @@ func exercisePartialPeerSync(t *testing.T, d *blazeCoreDriver, m blazeManagement
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append(keep, blazePeer{peerLabels{}, "blue", conflicting, ips, time.Now().Unix() + 60})
-	err = d.syncHotPeers(ctx, base, m, rt, active, want)
+	want := append(keep, blazePeer{peerLabels{}, "blue", conflicting, ips, time.Now().Unix() + 60, nil})
+	caps, err := m.peerCapabilities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = d.syncHotPeers(ctx, base, m, rt, active, want, caps)
 	if !errors.Is(err, errPeerWriteConflict) {
 		t.Fatal("expected scoped route conflict", err)
 	}
@@ -313,7 +328,16 @@ func TestBlazeNativePeerOverlay(t *testing.T) {
 	}
 }
 
-func exercisePeerDirectory(t *testing.T, obfuscated bool) {
+type peerTestCore struct {
+	driver     *blazeCoreDriver
+	management blazeManagement
+	runtime    blazeRuntimeSnapshot
+	journal    blazeProfileJournal
+	sync       func([]blazePeer, string) uint64
+}
+
+func peerTestDocument(t *testing.T) (string, string, map[string]any) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "peer-")
 	if err != nil {
 		t.Fatal(err)
@@ -331,51 +355,25 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 	if err = json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	inbounds := nativeMap(doc["inbounds"])
-	var peers []blazePeer
-	var paths []string
-	for i, tag := range []string{"red", "blue"} {
-		port := peerTestPort(t)
-		private, public := testPeerKeys(t)
-		_, manual := testPeerKeys(t)
-		awg := map[string]any{"version": "3.1", "s1": 12 + i, "s2": 24 + i, "h1": 101, "h2": 201, "h3": 301, "h4": 401}
-		if !obfuscated {
-			awg = nil
-		}
-		peer, path := peerClient(t, dir, tag, port, public, awg, fmt.Sprintf("10.%d.0.3/32", 77+i))
-		paths = append(paths, path)
-		peers = append(peers, peer)
-		if i == 0 {
-			sibling, otherPath := peerClient(t, dir, "red-other", port, public, awg, "10.77.0.4/32")
-			sibling.Inbound = tag
-			paths = append(paths, otherPath)
-			peers = append(peers, sibling)
-		}
-		inbounds[tag] = map[string]any{"listen": fmt.Sprintf("127.0.0.1:%d", port), "transport": "udp", "routing": "waylane-direct", "protocol": map[string]any{
-			"type": "wireguard", "private_key": private, "addresses": []string{fmt.Sprintf("10.%d.0.1/16", 77+i)}, "amnezia": awg,
-			"peers": []any{map[string]any{"public_key": manual, "allowed_ips": []string{fmt.Sprintf("10.%d.0.2/32", 77+i)}}},
-		}}
-		protocol := nativeMap(nativeMap(inbounds[tag])["protocol"])
-		if !obfuscated {
-			delete(protocol, "amnezia")
-		}
-		if i == 1 {
-			protocol["peers"] = []any{}
-		}
-	}
+	return dir, secret, doc
+}
+
+func launchPeerTestCore(t *testing.T, dir, secret string, doc map[string]any) peerTestCore {
+	t.Helper()
 	m := blazeManagement{socket: filepath.Join(dir, "admin.sock"), secret: secret}
 	engine := &nativeBlazeAccessEngine{management: m}
 	d := &blazeCoreDriver{engine: engine, stateDir: dir}
 	assertBlazeResult(t, d, managedBlazeTestMessage(t, 1), "running", "")
 	base := d.peerBase(1)
-	if err = os.MkdirAll(filepath.Join(base, "config"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(base, "config"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(base, "config", "config.json")
-	raw = peerDoc(t, cfg, doc)
+	raw := peerDoc(t, cfg, doc)
 	peerProcess(t, cfg)
 	ctx := context.Background()
 	var rt blazeRuntimeSnapshot
+	var err error
 	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		rt, err = m.Runtime(ctx)
 		if err == nil {
@@ -420,6 +418,48 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 		}
 		return *after.Generation
 	}
+	return peerTestCore{d, m, rt, j, syncPeers}
+}
+
+func exercisePeerDirectory(t *testing.T, obfuscated bool) {
+	dir, secret, doc := peerTestDocument(t)
+	inbounds := nativeMap(doc["inbounds"])
+	var peers []blazePeer
+	var paths []string
+	for i, tag := range []string{"red", "blue"} {
+		port := peerTestPort(t)
+		private, public := testPeerKeys(t)
+		_, manual := testPeerKeys(t)
+		awg := map[string]any{"version": "3.1", "s1": 12 + i, "s2": 24 + i, "h1": 101, "h2": 201, "h3": 301, "h4": 401}
+		if !obfuscated {
+			awg = nil
+		}
+		peer, path := peerClient(t, dir, tag, port, public, awg, fmt.Sprintf("10.%d.0.3/32", 77+i))
+		paths = append(paths, path)
+		peers = append(peers, peer)
+		if i == 0 {
+			sibling, otherPath := peerClient(t, dir, "red-other", port, public, awg, "10.77.0.4/32")
+			sibling.Inbound = tag
+			paths = append(paths, otherPath)
+			peers = append(peers, sibling)
+		}
+		inbounds[tag] = map[string]any{"listen": fmt.Sprintf("127.0.0.1:%d", port), "transport": "udp", "routing": "waylane-direct", "protocol": map[string]any{
+			"type": "wireguard", "private_key": private, "addresses": []string{fmt.Sprintf("10.%d.0.1/16", 77+i)}, "amnezia": awg,
+			"peers": []any{map[string]any{"public_key": manual, "allowed_ips": []string{fmt.Sprintf("10.%d.0.2/32", 77+i)}}},
+		}}
+		protocol := nativeMap(nativeMap(inbounds[tag])["protocol"])
+		if !obfuscated {
+			delete(protocol, "amnezia")
+		}
+		if i == 1 {
+			protocol["peers"] = []any{}
+		}
+	}
+	core := launchPeerTestCore(t, dir, secret, doc)
+	d, m, rt, j, syncPeers := core.driver, core.management, core.runtime, core.journal, core.sync
+	base := d.peerBase(1)
+	cfg := filepath.Join(base, "config", "config.json")
+	ctx := context.Background()
 	// A lost receipt leaves a durable pending journal. A restarted child
 	// loads only the static document and must be able to sync again.
 	interrupted, err := readBlazeProfileJournal(base)
@@ -437,8 +477,8 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 	if err != nil || recovered.PeerPending || recovered.PeerActive || recovered.PeerSyncID != "" || recovered.Epoch != rt.Epoch {
 		t.Fatal("stale epoch still owns peer state", err)
 	}
-	hot, err := m.hotPeerAPI(ctx)
-	if err != nil || !hot {
+	caps, err := m.peerCapabilities(ctx)
+	if err != nil || caps.Peers == nil || *caps.Peers != 1 {
 		t.Fatal("missing peer API", err)
 	}
 	traffic, err := m.supportsPeerTraffic(ctx)
@@ -455,7 +495,7 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 		peers[i].peerLabels = peerLabels{testSubjectA, fmt.Sprintf("%032x", i+1), fmt.Sprintf("%032x", i+11)}
 	}
 	// Lose the Node after both scoped writes and before the durable receipt.
-	if err := d.syncHotPeers(ctx, base, m, rt, recovered, peers); err != nil {
+	if err := d.syncHotPeers(ctx, base, m, rt, recovered, peers, caps); err != nil {
 		t.Fatal(err)
 	}
 	d.peers = nil
@@ -612,7 +652,7 @@ func exercisePeerDirectory(t *testing.T, obfuscated bool) {
 	if err := saveBlazeState(dir, state); err != nil {
 		t.Fatal(err)
 	}
-	restarted := &blazeCoreDriver{engine: engine, stateDir: dir}
+	restarted := &blazeCoreDriver{engine: d.engine, stateDir: dir}
 	watch, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go restarted.watchPeerLeases(watch)

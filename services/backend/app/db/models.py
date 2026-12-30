@@ -555,6 +555,31 @@ class SubscriptionHWID(Base, CreatedAtUTCMixin):
     last_used_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC), init=False)
 
 
+wireguard_peer_imports = Table(
+    "wireguard_peer_imports",
+    Base.metadata,
+    fk_id_table_column("device_id", "subscription_hwids.id", ondelete="CASCADE", primary_key=True),
+    Column("node_uuid", String(36), nullable=False),
+    Column("inbound_tag", String(128), nullable=False),
+    Column("public_key", String(44), nullable=False),
+    Column("routes", JSON, nullable=False),
+    Column("dns", Text, nullable=False),
+    Column("client_routes", Text, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default="true"),
+    Column("generation", BigInteger, nullable=False, server_default="1"),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("peer_endpoint", Text, nullable=False, server_default=""),
+    Column("peer_keepalive", Integer, nullable=False, server_default="0"),
+    Column("remote_endpoint", Text, nullable=False),
+    Column("mtu", Integer, nullable=False),
+    Column("keepalive", Integer, nullable=False),
+    Column("snapshot_at", DateTime(timezone=True), nullable=False),
+    Column("upload", BigInteger),
+    Column("download", BigInteger),
+    UniqueConstraint("node_uuid", "inbound_tag", "public_key"),
+)
+
+
 wireguard_device_leases = Table(
     "wireguard_device_leases",
     Base.metadata,

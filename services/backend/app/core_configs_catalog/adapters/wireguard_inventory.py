@@ -26,6 +26,7 @@ from app.db.models import (
     node_agent_blazecore_desired as desired,
     node_agent_blazecore_profiles as profiles,
     node_agent_registrations as registrations,
+    wireguard_peer_imports as imported,
 )
 
 PEER_CAPABILITIES = frozenset({
@@ -111,11 +112,15 @@ async def deployed_interfaces(db: AsyncSession, *, reserve: bool = False) -> lis
     if reserve and db.get_bind().dialect.name in {"mysql", "mariadb"}:
         query = query.with_for_update(read=True)
     interfaces = []
+    reservations = {}
+    for peer in await db.execute(select(imported.c.node_uuid, imported.c.inbound_tag, imported.c.routes)):
+        reservations.setdefault((peer.node_uuid, peer.inbound_tag), []).extend(peer.routes)
     for row in await db.execute(query):
         ready = _ready(row, datetime.now(UTC).timestamp())
         for entry in await _row_interfaces(db, row, reserve):
             valid = len(entry["address"]) <= MAX_PEER_ROUTES
-            interfaces.append(dict(entry, node=row.node_uuid, ready=ready and valid))
+            routes = reservations.get((row.node_uuid, entry["interface_name"]), [])
+            interfaces.append(dict(entry, node=row.node_uuid, ready=ready and valid, static=entry["static"] + routes))
     return interfaces
 
 

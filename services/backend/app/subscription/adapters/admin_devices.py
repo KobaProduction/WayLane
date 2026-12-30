@@ -1,19 +1,32 @@
 """Keep existing UUID, permission and Pydantic projection methods outside the use case."""
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.core_wireguard_deployment.adapters.device_keys import device_keys
+from app.core_wireguard_deployment.domain import PEER_REPORT_TTL
 from app.db import AsyncSession
 from app.db.crud.hwid import delete_subscription_hwid, get_subscription_hwids, reset_subscription_hwids
 from app.db.crud.wireguard_leases import device_bindings
-from app.db.models import Subscription, node_agent_blazecore_peer_hours
+from app.db.models import (
+    Subscription,
+    SubscriptionHWID,
+    node_agent_blazecore_peer_hours,
+    node_agent_registrations,
+    wireguard_peer_imports,
+)
 from app.db.tunnel_identity import tunnel_device_id
 from app.models.admin import AdminDetails
-from app.models.subscription_models import DeviceTunnelTraffic, SubscriptionHWIDListResponse, SubscriptionHWIDResponse
+from app.models.subscription_models import (
+    DeviceTunnelTraffic,
+    SubscriptionHWIDListResponse,
+    SubscriptionHWIDResponse,
+    WireGuardSnapshot,
+)
 from app.operation.permissions import PermissionDenied, enforce_permission
 from app.subscription.application.admin_devices import (
     DeviceOwnerHidden,
@@ -35,6 +48,41 @@ async def _attach_tunnel_usage(db: AsyncSession, subject: UUID, devices: list[Su
     )
     for key, up, down, count in await db.execute(query):
         by_id[key].tunnel_traffic = DeviceTunnelTraffic(upload=str(up), download=str(down), peers=count)
+
+
+def _confirmed(row, view) -> bool:
+    info = row.peer_observation or {}
+    now = datetime.now(UTC).timestamp()
+    if not info.get("session") or now - info.get("at", 0) > PEER_REPORT_TTL:
+        return False
+    label = tunnel_device_id(row.subscription_uuid, view.id, view.created_at).hex
+    receipt = info.get("site_devices", {}).get(label)
+    return bool(row.enabled and receipt and receipt[0] == row.revision and receipt[1] > now)
+
+
+def _device_query(indexed):
+    peers, nodes = wireguard_peer_imports, node_agent_registrations
+    return (select(peers, nodes.c.peer_observation, SubscriptionHWID.subscription_uuid)
+            .join_from(peers, SubscriptionHWID, peers.c.device_id == SubscriptionHWID.id)
+            .outerjoin(nodes, nodes.c.node_uuid == peers.c.node_uuid)
+            .where(peers.c.device_id.in_(indexed)))
+
+
+async def _attach_imports(db: AsyncSession, indexed: dict[int, SubscriptionHWIDResponse]) -> None:
+    rows = await db.execute(_device_query(indexed))
+    for row in rows:
+        view = indexed[row.device_id]
+        view.wireguard_addresses = row.routes
+        view.wireguard_public_key = row.public_key
+        traffic = None
+        if row.upload is not None and row.download is not None:
+            traffic = DeviceTunnelTraffic(upload=str(row.upload), download=str(row.download), peers=1)
+        view.wireguard_snapshot = WireGuardSnapshot(
+            node_uuid=row.node_uuid, inbound_tag=row.inbound_tag, snapshot_at=row.snapshot_at,
+            confirmed=_confirmed(row, view), enabled=row.enabled, revision=row.revision, peer_endpoint=row.peer_endpoint, peer_keepalive=row.peer_keepalive,
+            mtu=row.mtu, keepalive=row.keepalive, traffic=traffic,
+            dns=row.dns, client_routes=row.client_routes, remote_endpoint=row.remote_endpoint,
+        )
 
 
 class SqlAdminDevices:
@@ -63,6 +111,8 @@ class SqlAdminDevices:
                 view.wireguard_addresses.append(binding.address)
                 if view.wireguard_public_key is None:
                     _, view.wireguard_public_key = device_keys(binding.key_seed, binding.access_nonce)
+        if indexed:
+            await _attach_imports(self.db, indexed)
         return SubscriptionHWIDListResponse(hwids=views, count=len(views))
 
     async def delete(self, uuid: UUID, hwid: str) -> bool:

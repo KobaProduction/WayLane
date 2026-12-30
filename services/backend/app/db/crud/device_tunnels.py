@@ -10,7 +10,7 @@ from app.core_configs_catalog.adapters.wireguard_inventory import deployed_inter
 from app.core_wireguard_deployment.domain import MAX_PEERS
 from app.db.crud.wireguard import DevicePoolExhausted, DevicePools, get_subscriptions_accessible_tags
 from app.db.crud.wireguard_leases import claim, owned_leases, peer_count
-from app.db.models import Subscription, SubscriptionHWID
+from app.db.models import Subscription, SubscriptionHWID, wireguard_peer_imports
 from app.subscription.domain.device_admission import DeviceAdmissionDenied, DeviceRejection
 
 
@@ -62,9 +62,12 @@ class TunnelRequest:
             SubscriptionHWID.subscription_uuid == uuid, SubscriptionHWID.hwid == hwid,
         ))
         rows = await owned_leases(db, [uuid])
-        owners = {row.device_id for row in rows}
-        if device is None:
+        owners = set(await db.scalars(select(wireguard_peer_imports.c.device_id).join(
+            SubscriptionHWID, SubscriptionHWID.id == wireguard_peer_imports.c.device_id,
+        ).where(SubscriptionHWID.subscription_uuid == uuid)))
+        if device is None or device in owners:
             raise DeviceAdmissionDenied(DeviceRejection.identity_required)
+        owners.update(row.device_id for row in rows)
         if len(owners) >= self.limit and device not in sorted(owners)[:self.limit]:
             if self.optional:
                 return
