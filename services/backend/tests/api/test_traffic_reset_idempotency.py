@@ -4,25 +4,15 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
-import pytest
 from sqlalchemy import delete, func, select, update
 
-from app.db import base
 from app.db.models import Subscription, SubscriptionTrafficResetOperation, SubscriptionUsageResetLogs
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers
 
 
-@pytest.fixture
-def isolated_application_sessions(monkeypatch):
-    # TestClient and asyncio.run use independent event loops. PostgreSQL's
-    # asyncpg connections cannot cross loops; reuse the suite's NullPool
-    # session factory for internal GetDB() calls too.
-    monkeypatch.setattr(base, "SessionLocal", TestSession)
-
-
 def test_keyed_traffic_reset_persists_receipt_and_preserves_new_usage(
-    isolated_application_sessions, access_token, core_sync_headers, active_subscription_factory
+    access_token, core_sync_headers, active_subscription_factory
 ):
     sid = UUID(active_subscription_factory()["uuid"])
     key = uuid4()
