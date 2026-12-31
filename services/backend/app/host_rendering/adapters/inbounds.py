@@ -2,8 +2,10 @@
 
 from collections import defaultdict
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
+from app.blazecore_xhttp.adapters import decode_xhttp_publications, validate_xhttp_publications
+from app.blazecore_xhttp.domain import client_options
 from app.core_configs_catalog.adapters.document import modern_entries
 from app.core_configs_catalog.adapters.inbound_options import host_sources
 from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
@@ -25,11 +27,22 @@ from app.db.models import (
 _INVALID = (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError)
 
 
-def _listener(entry):
+def _xhttp_listener(entry: dict, port: int, encryption: str | None) -> dict | None:
+    protocol = entry["protocol"]
+    if protocol["protocol"].get("decryption", "none") != "none" and not encryption:
+        return None
+    return {
+        "protocol": "vless", "network": "xhttp", "port": port,
+        "path": protocol["path"], "mode": protocol["mode"],
+        "encryption": encryption or "none", **client_options(protocol),
+    }
+
+
+def _listener(entry, encryption=None):
     protocol = entry["protocol"]
     port = int(entry["address"].rsplit(":", 1)[1])
     if editable_managed_xhttp(entry):
-        return {"protocol": "vless", "network": "xhttp", "port": port, "path": protocol["path"], "mode": protocol["mode"]}
+        return _xhttp_listener(entry, port, encryption)
     if editable_reality_listener(entry):
         sni, target = next(iter(protocol["reality_targets"].items()))
         return {"protocol": "vless", "network": "tcp", "port": port, "tls": "reality",
@@ -55,8 +68,21 @@ def _wireguard_listener(protocol: dict, port: int) -> dict:
     }
 
 
-def _listeners(entries):
-    return {entry["name"]: data for entry in entries if "name" in entry and (data := _listener(entry))}
+def _client_encryption(entries, ciphertext) -> dict[str, str]:
+    try:
+        publications = decode_xhttp_publications(ciphertext)
+        validate_xhttp_publications(entries, publications)
+    except ValueError:
+        return {}
+    return {item.name: item.client_encryption for item in publications if item.enabled}
+
+
+def _listeners(entries, ciphertext=None):
+    encryption = _client_encryption(entries, ciphertext)
+    return {
+        entry["name"]: data for entry in entries
+        if "name" in entry and (data := _listener(entry, encryption.get(entry["name"])))
+    }
 
 
 async def _external_inbounds(db, sources):
@@ -69,7 +95,8 @@ async def _external_inbounds(db, sources):
             if row["revision"] != documents[row["id"]]:
                 continue
             try:
-                result.update(_listeners(await compiled_saved_entries(db, row, document_v1=True)))
+                entries = await compiled_saved_entries(db, row, document_v1=True)
+                result.update(_listeners(entries, row["encrypted_xhttp_publications"]))
             except _INVALID:
                 continue
     if numeric:
@@ -77,10 +104,10 @@ async def _external_inbounds(db, sources):
     return result
 
 
-def _native_rows(sources, column):
+def _native_rows(sources, *columns):
     nodes = {s.node for s in sources if s.kind == "native"}
     revision = func.coalesce(profiles.c.source_config_revision, profiles.c.revision)
-    return select(profiles.c.node_uuid, profiles.c.source_config_id, revision, column).where(
+    return select(profiles.c.node_uuid, profiles.c.source_config_id, revision, *columns).where(
         profiles.c.node_uuid.in_(nodes),
     ).order_by(revision, profiles.c.node_uuid)
 
@@ -129,11 +156,14 @@ async def _assigned_inbounds(db, sources):
     result = {}
     native = {(s.node, s.key, s.revision) for s in sources if s.kind == "native"}
     if native:
-        for node, key, revision, blob in await db.execute(_native_rows(sources, profiles.c.encrypted_native_config)):
+        publications = case((profiles.c.xhttp_publications_revision == profiles.c.revision,
+                             profiles.c.encrypted_xhttp_publications))
+        query = _native_rows(sources, profiles.c.encrypted_native_config, publications)
+        for node, key, revision, blob, ciphertext in await db.execute(query):
             if (node, key, revision) not in native:
                 continue
             try:
-                result.update(_listeners(modern_entries(blob)))
+                result.update(_listeners(modern_entries(blob), ciphertext))
             except _INVALID:
                 continue
     async for entries in _projected_inbounds(db, sources):

@@ -79,6 +79,8 @@ def validate_publication_bindings(
             encryption == "none"
         ):
             raise ValueError("Public XHTTP encryption does not match server mode")
+        if server_decryption != "none" and encryption == server_decryption:
+            raise ValueError("Server decryption cannot be published as client encryption")
 
 
 

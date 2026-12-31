@@ -607,6 +607,9 @@ not verify mobile rendering, actual tunnel connectivity or upstream ingress.
 
 - SA-01 balancer visibility. `services/backend/tests/test_subscription_balancer_projection.py`
   covers standalone suppression, incomplete groups and Xray membership.
+- SA-01 managed XHTTP hosts. `services/backend/tests/test_host_xhttp.py`
+  checks client transport options, per-listener VLESS encryption, profile
+  revision changes and omission of private server settings.
 - SA-01 host visibility. `services/backend/tests/api/test_host_visibility.py`
   covers a signed feed with an external Xray host, archive exclusion, restore
   and immediate changes with a populated response cache. The SQLite and

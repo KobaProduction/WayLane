@@ -92,7 +92,8 @@ class HostManager:
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
     # v5: only include host inbounds from assigned or explicitly selected, unarchived sources.
     # v6: native WireGuard listeners expose the tunnel subnet and public server metadata.
-    STATE_CACHE_KEY = "state_v6"
+    # v7: native XHTTP hosts inherit transport options and revision-bound client encryption.
+    STATE_CACHE_KEY = "state_v7"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
