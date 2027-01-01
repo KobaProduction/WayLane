@@ -129,11 +129,12 @@ func documentListener(listener map[string]any, sockets map[string]bool) bool {
 			return false
 		}
 	}
-	if strings.HasPrefix(nativeString(listener["routing"]), "waylane-") || !operatorProtocolAllowed(protocol, managedLeafPath(protocol)) {
+	path := managedLeafPath(protocol)
+	if strings.HasPrefix(nativeString(listener["routing"]), "waylane-") || !operatorProtocolAllowed(protocol, path) {
 		return false
 	}
 	network := listenerNetwork(kind, nativeString(listener["transport"]))
-	if network == "" || !listenerAccessAllowed(kind, protocol) {
+	if network == "" || !listenerAccessAllowed(kind, protocol, path != nil) {
 		return false
 	}
 	address, bound := listener["listen"]
@@ -189,11 +190,10 @@ func listenerNetwork(kind, transport string) string {
 
 // Prevent an operator listener from inheriting managed identities or
 // opening an anonymous local proxy. Core validates protocol settings.
-func listenerAccessAllowed(kind string, protocol map[string]any) bool {
+func listenerAccessAllowed(kind string, protocol map[string]any, managed bool) bool {
 	switch kind {
 	case "xhttp":
-		inner := nativeMap(protocol["protocol"])
-		return inner["type"] == "vless" && inner["managed_users"] == true && inner["user_id"] == nil && inner["users"] == nil
+		return managed
 	case "mixed", "socks":
 		return nativeString(protocol["username"]) != "" && nativeString(protocol["password"]) != ""
 	default:

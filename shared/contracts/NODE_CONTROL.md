@@ -499,17 +499,23 @@ deletes a host interface.
   this editor. An updated Node image must be explicitly released and installed
   after source publication before the editor capability can appear.
 
-### Managed VLESS over XHTTP inside REALITY
+### Managed inbound ownership
 
-A Node advertising `blazecore.reality-xhttp-access.v1` in addition to
-`blazecore.inbound-access.v1` can resolve a single REALITY target with an
-XHTTP child and a managed VLESS leaf. Older Nodes only recognize the direct
-VLESS child. Panel checks the current session before preview and again before
-applying the confirmed document. The inbound name remains the grant scope.
-The existing scoped lease and usage protocols apply without a new identity
-or a second counter. Static outbound credentials do not issue grants.
+Panel owns the list of supported transport combinations and validates their
+settings. Node advertises `blazecore.managed-path.v1` alongside
+`blazecore.inbound-access.v1`. It locates a single terminal `managed_users`
+marker under an inbound's protocol, following protocol children and unambiguous
+single-target maps. It rejects conflicting static identities, markers outside
+the selected path and reserved resources. The Core performs native preflight.
+Changing a transport option within this structure needs no new Node capability.
 
-For this bridge profile use TCP, one REALITY target and XHTTP with an absolute
+The same inbound name scopes grants and reported usage. Static outbound
+credentials do not issue grants. Panel checks compatibility before preview
+and again before applying a confirmed document. For REALITY with XHTTP it
+also accepts the narrower `blazecore.reality-xhttp-access.v1` from Node 0.9.
+Node 0.8 cannot apply this combination with managed users.
+
+For the bridge profile Panel accepts TCP, one REALITY target and XHTTP with an absolute
 path and mode `auto`, `stream-up` or `packet-up`. Replace the inbound VLESS
 `user_id` with `managed_users: true` explicitly. Assign the inbound tag only
 to the intended groups. No client host is published by this change.

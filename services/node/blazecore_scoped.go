@@ -15,7 +15,7 @@ import (
 
 const blazeUsageCapability = "blazecore.inbound-usage.v1"
 const blazeTaggedCapability = "blazecore.inbound-access.v1"
-const blazeRealityXHTTPCapability = "blazecore.reality-xhttp-access.v1"
+const blazeManagedPathCapability = "blazecore.managed-path.v1"
 
 var blazeScopeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
@@ -43,36 +43,45 @@ func taggedDocument(raw []byte) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
-// Only the declared VLESS leaf can request per-inbound grants. A REALITY
-// listener with multiple targets cannot be represented by one host.
+// Panel chooses the transport stack. Bind one managed identity to one
+// listener, never to an unrelated option, a sibling or a static account.
 func managedLeafPath(protocol map[string]any) []string {
-	switch protocol["type"] {
-	case "xhttp":
-		return []string{"protocol"}
-	case "tls":
-		targets := nativeMap(protocol["reality_targets"])
-		if len(targets) != 1 || !nativeKeys(protocol, "type reality_targets") {
+	path := []string{}
+	for protocol != nil {
+		if _, static := protocol["user_id"]; static {
 			return nil
 		}
-		for name, target := range targets {
-			inner := nativeMap(nativeMap(target)["protocol"])
-			path := []string{"reality_targets", name, "protocol"}
-			if inner["type"] == "xhttp" {
-				if !nativeKeys(inner, "type protocol mode path") || !strings.HasPrefix(nativeString(inner["path"]), "/") {
-					return nil
-				}
-				switch nativeString(inner["mode"]) {
-				case "auto", "stream-up", "packet-up":
-					inner = nativeMap(inner["protocol"])
-					path = append(path, "protocol")
-				default:
-					return nil
-				}
-			}
-			if inner["type"] == "vless" && nativeKeys(inner, "type managed_users udp_enabled") {
-				return path
+		if _, static := protocol["users"]; static {
+			return nil
+		}
+		var child map[string]any
+		if value, ok := protocol["protocol"]; ok {
+			child = nativeMap(value)
+			if child == nil {
+				return nil
 			}
 		}
+		for key, value := range protocol {
+			if !strings.HasSuffix(key, "_targets") {
+				continue
+			}
+			targets := nativeMap(value)
+			if child != nil || len(targets) != 1 {
+				return nil
+			}
+			for name, target := range targets {
+				child = nativeMap(nativeMap(target)["protocol"])
+				if child == nil {
+					return nil
+				}
+				path = append(path, key, name)
+			}
+		}
+		if protocol["managed_users"] == true && child == nil && nativeString(protocol["type"]) != "" {
+			return path
+		}
+		path = append(path, "protocol")
+		protocol = child
 	}
 	return nil
 }
@@ -90,17 +99,13 @@ func managedScopes(raw []byte) ([]string, bool, error) {
 		}
 		protocol := nativeMap(nativeMap(value)["protocol"])
 		path := managedLeafPath(protocol)
-		if len(path) == 0 {
+		if !operatorProtocolAllowed(protocol, path) {
+			return nil, false, errBlazeNative
+		}
+		if path == nil {
 			continue
 		}
-		inner := protocol
-		for _, key := range path {
-			inner = nativeMap(inner[key])
-		}
-		if inner["managed_users"] != true {
-			continue
-		}
-		if inner["type"] != "vless" || !validScope(name) || len(tags) >= 63 {
+		if !validScope(name) || len(tags) >= 63 {
 			return nil, false, errBlazeNative
 		}
 		tags = append(tags, name)
