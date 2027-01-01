@@ -499,6 +499,21 @@ deletes a host interface.
   this editor. An updated Node image must be explicitly released and installed
   after source publication before the editor capability can appear.
 
+### Managed VLESS over XHTTP inside REALITY
+
+A Node advertising `blazecore.reality-xhttp-access.v1` in addition to
+`blazecore.inbound-access.v1` can resolve a single REALITY target with an
+XHTTP child and a managed VLESS leaf. Older Nodes only recognize the direct
+VLESS child. Panel checks the current session before preview and again before
+applying the confirmed document. The inbound name remains the grant scope.
+The existing scoped lease and usage protocols apply without a new identity
+or a second counter. Static outbound credentials do not issue grants.
+
+For this bridge profile use TCP, one REALITY target and XHTTP with an absolute
+path and mode `auto`, `stream-up` or `packet-up`. Replace the inbound VLESS
+`user_id` with `managed_users: true` explicitly. Assign the inbound tag only
+to the intended groups. No client host is published by this change.
+
 ### Saved-document Hot Swap (JSON v1, local integration)
 
 `blazecore.document.v1` and `blazecore.swap.v1` negotiate the modern

@@ -99,8 +99,23 @@ def native_reality_entry(*, name: str, bind_host: str, port: int, sni: str,
     }
 
 
-def editable_reality_listener(entry: dict) -> bool:
-    """Only pure REALITY/VLESS target maps are editable; target material stays sealed."""
+def _editor_vless(target: dict, allow_xhttp: bool) -> dict | None:
+    inner = target.get("protocol") if isinstance(target, dict) else None
+    if not isinstance(inner, dict):
+        return None
+    if allow_xhttp and inner.get("type") == "xhttp":
+        if set(inner) - {"type", "protocol", "mode", "path"} or inner.get("mode") not in ("auto", "stream-up", "packet-up"):
+            return None
+        if not isinstance(inner.get("path"), str) or not inner["path"].startswith("/"):
+            return None
+        inner = inner.get("protocol")
+        if not isinstance(inner, dict) or set(inner) - {"type", "user_id", "managed_users", "udp_enabled"}:
+            return None
+    return inner if inner.get("type") == "vless" else None
+
+
+def editable_reality_listener(entry: dict, *, allow_xhttp: bool = False) -> bool:
+    """Only the access editor may handle XHTTP. Direct TCP host rendering must never flatten it."""
     if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         return False
     protocol = entry.get("protocol")
@@ -111,8 +126,8 @@ def editable_reality_listener(entry: dict) -> bool:
         return False
     if any(key in protocol for key in ("sni_targets", "tls_targets", "default_target")):
         return False
-    if any(not isinstance(target, dict) or not isinstance(target.get("protocol"), dict)
-           or target["protocol"].get("type") != "vless" for target in targets.values()):
+    nested = allow_xhttp and len(targets) == 1 and set(protocol) == {"type", "reality_targets"}
+    if any(_editor_vless(target, nested) is None for target in targets.values()):
         return False
     try:
         host, port = entry["address"].rsplit(":", 1)
@@ -126,14 +141,14 @@ def public_reality_listeners(entries: list[dict]) -> list[dict]:
     """Public editor DTO never returns SNI, destination, short ID, key or UUID."""
     result = []
     for entry in entries:
-        if not editable_reality_listener(entry):
+        if not editable_reality_listener(entry, allow_xhttp=True):
             continue
         bind_host, port = entry["address"].rsplit(":", 1)
         targets = entry["protocol"]["reality_targets"].values()
         result.append({
             "name": entry["name"], "bind_host": bind_host, "port": int(port),
             "target_count": len(entry["protocol"]["reality_targets"]),
-            "managed_users": all(target["protocol"].get("managed_users") is True for target in targets),
+            "managed_users": all(_editor_vless(target, True).get("managed_users") is True for target in targets),
             "has_private_key": any(bool(target.get("private_key")) for target in targets),
         })
     return result
@@ -142,7 +157,7 @@ def public_reality_listeners(entries: list[dict]) -> list[dict]:
 def change_reality_listener(entries: list[dict], *, name: str, bind_host: str,
                             port: int, managed_users: bool = False) -> list[dict]:
     target_indexes = [index for index, value in enumerate(entries)
-                      if value.get("name") == name and editable_reality_listener(value)]
+                      if value.get("name") == name and editable_reality_listener(value, allow_xhttp=True)]
     if len(target_indexes) != 1:
         raise ValueError("Native REALITY listener cannot be edited safely")
     address = _ipv4_bind(bind_host, port)
@@ -157,6 +172,8 @@ def _enable_subscription_access(entry: dict) -> None:
     targets = entry["protocol"]["reality_targets"]
     if len(targets) != 1:
         raise ValueError("Managed REALITY requires a single target")
-    leaf = next(iter(targets.values()))["protocol"]
+    leaf = _editor_vless(next(iter(targets.values())), True)
+    if leaf is None:
+        raise ValueError("Managed REALITY requires a VLESS target")
     leaf.pop("user_id", None)
     leaf["managed_users"] = True

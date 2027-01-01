@@ -12,6 +12,7 @@ from app.db.inbound_admission import admitted_subscription_pairs
 from app.db.models import ProxyInbound, Subscription
 
 TAGGED_CAPABILITY = "blazecore.inbound-access.v1"
+REALITY_XHTTP_CAPABILITY = "blazecore.reality-xhttp-access.v1"
 MAX_BINDINGS = 4096
 
 
@@ -36,6 +37,13 @@ def requires_scopes(profile) -> bool:
         return any(scoped_vless_listener(entry) for entry in entries)
     except (ValueError, KeyError, TypeError, AttributeError):
         return True
+
+
+def supports_reality_xhttp(request: dict, capabilities: set[str]) -> bool:
+    listeners = request["document"].get("inbounds", {})
+    if {TAGGED_CAPABILITY, REALITY_XHTTP_CAPABILITY} <= capabilities:
+        return True
+    return not any(managed_reality_leaf(item, via_xhttp=True) is not None for item in listeners.values())
 
 
 def scoped_request(request: dict) -> bool:

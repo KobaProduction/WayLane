@@ -65,10 +65,12 @@ from app.blazecore_usage.adapters import (
 )
 from app.controlpb import control_pb2 as pb
 from app.core_configs_catalog.adapters.scoped_grants import (
+    REALITY_XHTTP_CAPABILITY,
     TAGGED_CAPABILITY,
     requires_scopes,
     scoped_grants,
     scoped_request,
+    supports_reality_xhttp,
 )
 from app.core_configs_catalog.adapters.tunnel_grants import tunnel_grants
 from app.core_configs_catalog.adapters.wireguard_inventory import (
@@ -220,7 +222,7 @@ SERVER_CAPABILITIES = [
     BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, PEER_CAPABILITY, SCOPED_USAGE, PEER_USAGE,
     core_commands.CAPABILITY, core_commands.PROGRESS, core_commands.POWER, core_commands.PREPARE,
     core_commands.PREPARE_CONFIG, PULL_CAPABILITY, AGENT_PULL_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
-    BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE,
+    BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, REALITY_XHTTP_CAPABILITY, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE,
 ]
 
 
@@ -796,12 +798,10 @@ class AgentBinarySession:
 
         request = json.loads(decrypt_private_key(plan["candidate"]))
         request["operation_id"] = plan["operation_id"]
+        if not supports_reality_xhttp(request, self._session_capabilities):
+            return await self._reject_document_check(db, generation, plan, "profile_unavailable")
         if (scoped_request(request) and report.scopes is None) or (report.scopes is not None and request["ports"]):
-            from app.core_configs_catalog.adapters.apply_plan import receive
-            await receive(db, self.node_uuid, generation, {
-                "operation_id": plan["operation_id"], "error_code": "profile_restart_required",
-            })
-            return True
+            return await self._reject_document_check(db, generation, plan, "profile_restart_required")
         request["allow_swap"] = True
         await db.commit()
         await self.outgoing.put(new_message(
@@ -809,6 +809,14 @@ class AgentBinarySession:
             generation=generation, operation="check", payload=request,
         ))
         self._plan_sent = plan["operation_id"]
+        return True
+
+    async def _reject_document_check(self, db, generation, plan, error_code):
+        from app.core_configs_catalog.adapters.apply_plan import receive
+
+        await receive(db, self.node_uuid, generation, {
+            "operation_id": plan["operation_id"], "error_code": error_code,
+        })
         return True
 
     async def _choose_blaze_profile(self, db, generation, profile, plan, queued, modern):
@@ -873,6 +881,8 @@ class AgentBinarySession:
         try:
             payload = await (document_profile_payload if queued else profile_payload)(db, profile)
             if queued:
+                if not supports_reality_xhttp(payload, self._session_capabilities):
+                    raise ValueError("Node does not support managed REALITY with XHTTP")
                 self._bind_confirmed_blaze_candidate(plan, payload)
         except ValueError:
             if queued:

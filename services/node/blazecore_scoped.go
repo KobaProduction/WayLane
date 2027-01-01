@@ -15,6 +15,7 @@ import (
 
 const blazeUsageCapability = "blazecore.inbound-usage.v1"
 const blazeTaggedCapability = "blazecore.inbound-access.v1"
+const blazeRealityXHTTPCapability = "blazecore.reality-xhttp-access.v1"
 
 var blazeScopeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
@@ -55,8 +56,21 @@ func managedLeafPath(protocol map[string]any) []string {
 		}
 		for name, target := range targets {
 			inner := nativeMap(nativeMap(target)["protocol"])
+			path := []string{"reality_targets", name, "protocol"}
+			if inner["type"] == "xhttp" {
+				if !nativeKeys(inner, "type protocol mode path") || !strings.HasPrefix(nativeString(inner["path"]), "/") {
+					return nil
+				}
+				switch nativeString(inner["mode"]) {
+				case "auto", "stream-up", "packet-up":
+					inner = nativeMap(inner["protocol"])
+					path = append(path, "protocol")
+				default:
+					return nil
+				}
+			}
 			if inner["type"] == "vless" && nativeKeys(inner, "type managed_users udp_enabled") {
-				return []string{"reality_targets", name, "protocol"}
+				return path
 			}
 		}
 	}

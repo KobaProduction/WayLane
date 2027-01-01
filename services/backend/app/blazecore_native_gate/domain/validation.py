@@ -182,8 +182,17 @@ def _register_socket(ip, port: int, kind: str, transport: str, sockets: set[tupl
         raise ValueError("Local proxy must use loopback")
 
 
-def managed_reality_leaf(entry: NativeEntry) -> dict | None:
-    """A single REALITY target maps to one VLESS host and one grant scope."""
+def _xhttp_vless(transport: dict) -> dict | None:
+    if set(transport) - {"type", "protocol", "mode", "path"}:
+        return None
+    if transport.get("mode") not in ("auto", "stream-up", "packet-up"):
+        return None
+    path = transport.get("path")
+    return transport.get("protocol") if isinstance(path, str) and path.startswith("/") else None
+
+
+def managed_reality_leaf(entry: NativeEntry, *, via_xhttp: bool = False) -> dict | None:
+    """One REALITY target grants access only to its direct or XHTTP VLESS child."""
     protocol = entry.get("protocol")
     if not isinstance(protocol, dict) or set(protocol) != {"type", "reality_targets"}:
         return None
@@ -192,6 +201,10 @@ def managed_reality_leaf(entry: NativeEntry) -> dict | None:
         return None
     target = next(iter(targets.values()))
     leaf = target.get("protocol") if isinstance(target, dict) else None
+    if isinstance(leaf, dict) and leaf.get("type") == "xhttp":
+        leaf = _xhttp_vless(leaf)
+    elif via_xhttp:
+        return None
     if not isinstance(leaf, dict) or set(leaf) - {"type", "managed_users", "udp_enabled"}:
         return None
     if entry.get("transport", "tcp") != "tcp" or leaf.get("type") != "vless":

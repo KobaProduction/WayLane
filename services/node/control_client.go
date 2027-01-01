@@ -183,7 +183,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazePeerCapability, blazeUsageCapability, blazePeerUsageCapability, blazePeerSiteCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazeRealityXHTTPCapability, blazePeerCapability, blazeUsageCapability, blazePeerUsageCapability, blazePeerSiteCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
