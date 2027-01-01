@@ -99,7 +99,7 @@ def test_balancer_visibility_reaches_each_rendering_path(protocol):
 
 
 def _member_addresses(document):
-    return [out["settings"]["vnext"][0]["address"] for out in document["outbounds"] if "-member-" in out["tag"]]
+    return [out["settings"]["address"] for out in document["outbounds"] if "-member-" in out["tag"]]
 
 
 @pytest.mark.asyncio

@@ -387,7 +387,7 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
                 xray.add(inbound.remark, inbound.address, inbound, credentials)
                 result = json.loads(xray.render())
                 assert result[0]["outbounds"][0]["streamSettings"]["network"] == "xhttp"
-                assert result[0]["outbounds"][0]["settings"]["vnext"][0]["users"][0]["encryption"] == publication.client_encryption
+                assert result[0]["outbounds"][0]["settings"]["encryption"] == publication.client_encryption
                 await db.execute(update(node_agent_blazecore_profiles).values(
                     encrypted_xhttp_publications=encode_xhttp_publications([
                         publication.model_copy(update={"enabled": False})])))

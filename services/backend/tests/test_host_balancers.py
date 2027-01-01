@@ -31,6 +31,22 @@ def make_inbound(remark: str, address: str) -> SubscriptionInboundData:
     )
 
 
+@pytest.mark.parametrize("protocol,credentials", [
+    ("vmess", {"id": "00000000-0000-4000-8000-000000000001"}),
+    ("trojan", {"password": "sample"}),
+    ("shadowsocks", {"method": "aes-256-gcm", "password": "sample"}),
+])
+def test_xray_flat_proxy_credentials(protocol, credentials):
+    config = XrayConfiguration()
+    inbound = make_inbound("Edge", "one.example").model_copy(update={"protocol": protocol, "port": 443})
+    builder = getattr(config, f"_build_{protocol}")
+    outbound, _ = builder("one.example", inbound, credentials)
+    settings = outbound["settings"]
+    assert settings["address"] == "one.example" and settings["port"] == 443
+    assert credentials.items() <= settings.items()
+    assert not {"vnext", "users", "servers"}.intersection(settings)
+
+
 @pytest.mark.parametrize("strategy,observer", [
     ("roundRobin", None),
     ("random", None),
@@ -54,9 +70,9 @@ def test_xray_balancer_routing_and_observatory(strategy, observer):
     document = documents[0]
     members = [out for out in document["outbounds"] if out["tag"].startswith("wlb-42-member-")]
     assert {out["tag"] for out in members} == {"wlb-42-member-0", "wlb-42-member-1"}
-    assert members[0]["settings"]["vnext"][0]["address"] == "one.example"
-    assert members[1]["settings"]["vnext"][0]["address"] == "two.example"
-    assert members[0]["settings"]["vnext"][0]["users"][0]["id"] != members[1]["settings"]["vnext"][0]["users"][0]["id"]
+    assert members[0]["settings"]["address"] == "one.example"
+    assert members[1]["settings"]["address"] == "two.example"
+    assert members[0]["settings"]["id"] != members[1]["settings"]["id"]
     assert document["routing"]["balancers"] == [{
         "tag": "wlb-42", "selector": ["wlb-42-member-"], "strategy": {"type": strategy},
     }]

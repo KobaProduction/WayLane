@@ -607,6 +607,9 @@ not verify mobile rendering, actual tunnel connectivity or upstream ingress.
 
 - SA-01 balancer visibility. `services/backend/tests/test_subscription_balancer_projection.py`
   covers standalone suppression, incomplete groups and Xray membership.
+- SA-01 Xray JSON. `test_host_balancers.py` and `test_host_xhttp.py` check
+  flat outbound settings for VLESS, VMess, Trojan and Shadowsocks, including
+  distinct credentials for each member of a balancer.
 - SA-01 managed XHTTP hosts. `services/backend/tests/test_host_xhttp.py`
   checks client transport options, per-listener VLESS encryption, profile
   revision changes and omission of private server settings.

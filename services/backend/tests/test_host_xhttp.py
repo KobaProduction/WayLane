@@ -54,8 +54,8 @@ def test_cdn_uses_its_own_address_and_listener_client_fields():
     inbound = project_subscription_inbound(host, data["web"], None, False)
     inbound.port = 443
     outbound, _ = XrayConfiguration()._build_vless("cdn.example", inbound, {"id": uuid4()})
-    peer, = outbound["settings"]["vnext"]
-    assert peer["address"] == "cdn.example" and peer["users"][0]["encryption"] == "client-web"
+    peer = outbound["settings"]
+    assert peer["address"] == "cdn.example" and peer["encryption"] == "client-web"
     transport = outbound["streamSettings"]["xhttpSettings"]
     assert transport["path"] == "/web" and transport["mode"] == "packet-up"
     assert transport["extra"]["uplinkHTTPMethod"] == "GET"

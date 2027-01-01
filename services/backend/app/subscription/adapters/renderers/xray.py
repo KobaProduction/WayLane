@@ -497,8 +497,8 @@ class XrayConfiguration(BaseSubscription):
         method, password = self.detect_shadowsocks_2022(
             inbound.is_2022, inbound.method, settings["method"], getattr(inbound, "password", None), settings["password"],
         )
-        server = {"address": address, "port": self._select_port(inbound.port), "password": password, "method": method}
-        outbound = {"protocol": "shadowsocks", "tag": "proxy", "settings": {"servers": [server]}}
+        server = self._proxy_server_settings("shadowsocks", address, inbound.port, {"password": password, "method": method})
+        outbound = {"protocol": "shadowsocks", "tag": "proxy", "settings": server}
         return self._apply_optional_dialer(outbound, inbound, network=inbound.network)
 
     def _build_hysteria(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
@@ -599,10 +599,8 @@ class XrayConfiguration(BaseSubscription):
         if protocol not in ("vmess", "vless", "trojan", "shadowsocks", "hysteria", "masque"):
             raise ValueError(f"Unsupported Xray outbound protocol: {protocol}")
         endpoint = {"address": address, "port": self._select_port(port)}
-        if protocol in ("vmess", "vless"):
-            return {"vnext": [{**endpoint, "users": [user]}]}
-        if protocol in ("trojan", "shadowsocks"):
-            return {"servers": [{**endpoint, **user}]}
+        if protocol in ("vmess", "vless", "trojan", "shadowsocks"):
+            return {**endpoint, **user}
         if protocol == "hysteria":
             return {"version": 2, **endpoint}
         return {**endpoint, "remoteDNS": user.get("remoteDNS")}

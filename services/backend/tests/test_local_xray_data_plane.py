@@ -209,13 +209,10 @@ def test_local_xray_admission_and_revocation(tmp_path, monkeypatch):
                     {
                         "protocol": "vless",
                         "settings": {
-                            "vnext": [
-                                {
-                                    "address": "127.0.0.1",
-                                    "port": vpn_port,
-                                    "users": [{"id": clients[0]["id"], "encryption": "none"}],
-                                }
-                            ]
+                            "address": "127.0.0.1",
+                            "port": vpn_port,
+                            "id": clients[0]["id"],
+                            "encryption": "none",
                         },
                         "streamSettings": {"network": "tcp", "security": "none"},
                     }
