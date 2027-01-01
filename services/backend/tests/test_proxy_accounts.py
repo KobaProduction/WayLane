@@ -57,7 +57,8 @@ def test_account_list_requires_runtime_evidence_only_until_collapsed(kind):
 ])
 def test_invalid_account_edits(changes):
     with pytest.raises(ValueError):
-        update(local_proxy_entry("test", "mixed", 21080, None, None, accounts()), changes)
+        edited = update(local_proxy_entry("test", "mixed", 21080, None, None, accounts()), changes)
+        validate_entry_shapes([edited], {}, modern=True)
 
 
 @pytest.mark.parametrize("extra", [{"users": accounts()}, {"accounts": accounts()}, {"managed_users": True}])

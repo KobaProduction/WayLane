@@ -1,7 +1,5 @@
 """Apply ordered account edits against the revision-checked proxy source."""
 
-from app.blazecore_native_gate.domain.proxy_accounts import validate_accounts
-
 
 def proxy_accounts(protocol: dict) -> list[dict]:
     if "users" in protocol:
@@ -9,6 +7,16 @@ def proxy_accounts(protocol: dict) -> list[dict]:
     if "username" in protocol and "password" in protocol:
         return [{"username": protocol["username"], "password": protocol["password"]}]
     return []
+
+
+def _merge_credentials(original: dict, change: dict) -> dict:
+    account = dict(original)
+    for field in ("username", "password"):
+        if change.get(field) is not None:
+            account[field] = change[field]
+    if not account.get("username") or not account.get("password"):
+        raise ValueError("Both proxy credentials are required")
+    return account
 
 
 def _edited_accounts(previous: list[dict], changes: list[dict]) -> list[dict]:
@@ -20,12 +28,10 @@ def _edited_accounts(previous: list[dict], changes: list[dict]) -> list[dict]:
             if type(source) is not int or not 0 <= source < len(previous) or source in used:
                 raise ValueError("Invalid proxy account reference")
             used.add(source)
-        account = dict(previous[source]) if source is not None else {}
-        for field in ("username", "password"):
-            if change.get(field) is not None:
-                account[field] = change[field]
-        result.append(account)
-    validate_accounts(result)
+        original = previous[source] if source is not None else {}
+        result.append(_merge_credentials(original, change))
+    if not result:
+        raise ValueError("At least one proxy account is required")
     return result
 
 
