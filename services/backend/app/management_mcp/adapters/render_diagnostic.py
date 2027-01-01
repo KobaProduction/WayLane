@@ -100,12 +100,8 @@ def _matches_fixture(body: str | bytes, target: PreviewFormat) -> bool:
     document = json.loads(body)
     if target == "xray":
         (outbound,) = (item for item in document[0]["outbounds"] if item.get("protocol") == "vless")
-        (endpoint,) = outbound["settings"]["vnext"]
-        (client,) = endpoint["users"]
-        return (
-            endpoint["address"] == FIXTURE_HOST
-            and client["id"] == str(FIXTURE_CREDENTIAL)
-        )
+        settings = outbound["settings"]
+        return settings["address"] == FIXTURE_HOST and settings["id"] == str(FIXTURE_CREDENTIAL)
     (outbound,) = (item for item in document["outbounds"] if item.get("type") == "vless")
     return (
         outbound["server"] == FIXTURE_HOST
