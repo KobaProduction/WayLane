@@ -65,7 +65,7 @@ class NewLocalProxyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
     name: str = Field(min_length=1, max_length=128)
-    kind: Literal["mixed", "socks"]
+    kind: Literal["mixed", "socks", "http"]
     port: int = Field(strict=True, ge=1024, le=65535)
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=1, max_length=255)
@@ -621,19 +621,40 @@ class EditorQuicListener(BaseModel):
     udp_enabled: bool = Field(strict=True)
 
 
+class ProxyAccountEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: int | None = Field(default=None, strict=True, ge=0)
+    username: str | None = Field(default=None, min_length=1, max_length=255)
+    password: str | None = Field(default=None, min_length=1, max_length=255)
+
+
 class EditorLocalProxyCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["local_proxy_create"]
     name: str = Field(min_length=1, max_length=128)
-    kind: Literal["mixed", "socks"]
+    kind: Literal["mixed", "socks", "http"]
     port: int = Field(strict=True, ge=1024, le=65535)
-    username: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=1, max_length=255)
+    username: str | None = Field(default=None, min_length=1, max_length=255)
+    password: str | None = Field(default=None, min_length=1, max_length=255)
+    users: list[ProxyAccountEdit] | None = Field(default=None, min_length=1)
+
+
+    @model_validator(mode="after")
+    def require_credentials(self):
+        if self.users is None:
+            if self.username is None or self.password is None:
+                raise ValueError("Both proxy credentials are required")
+        elif self.username is not None or self.password is not None:
+            raise ValueError("Choose one proxy authentication format")
+        elif any(row.source is not None or not row.username or not row.password for row in self.users):
+            raise ValueError("New proxy accounts require a login and password")
+        return self
 
 
 class EditorLocalProxyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["local_proxy_update"]
+    users: list[ProxyAccountEdit] | None = Field(default=None, min_length=1)
     name: str = Field(min_length=1, max_length=128)
     port: int | None = Field(default=None, strict=True, ge=1024, le=65535)
     username: str | None = Field(default=None, max_length=255)

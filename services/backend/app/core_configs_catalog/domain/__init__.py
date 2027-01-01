@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.core_configs_catalog.domain.anti_dpi import is_managed_automatic_rule
+from app.core_configs_catalog.domain.proxy_accounts import edit_proxy_accounts, proxy_accounts
 from app.core_configs_catalog.domain.routing_rules import blocked_fallback
 
 
@@ -40,29 +41,23 @@ def _operator_listener_name(name: str) -> None:
         raise ValueError("Invalid native listener name")
 
 
-def local_proxy_entry(name: str, kind: str, port: int, username: str, password: str) -> dict:
+def local_proxy_entry(name: str, kind: str, port: int, username: str | None, password: str | None,
+                      users: list[dict] | None = None) -> dict:
     """Construct an authenticated loopback listener with egress blocked until routed."""
-    if kind not in {"mixed", "socks"}:
+    if kind not in {"mixed", "socks", "http"}:
         raise ValueError("Unsupported local proxy protocol")
     _operator_listener_name(name)
     if not (1024 <= port <= 65535):
         raise ValueError("Invalid local listener port")
-    if not 1 <= len(username.encode()) <= 255 or not 1 <= len(password.encode()) <= 255:
-        raise ValueError("Local proxy credentials must contain 1–255 bytes")
+    protocol = {"type": kind}
+    if kind != "http":
+        protocol["udp_enabled"] = False
+    edit_proxy_accounts(protocol, username, password, users)
     return {
         "name": name, "address": f"127.0.0.1:{port}", "transport": "tcp",
-        "protocol": {"type": kind, "username": username, "password": password, "udp_enabled": False},
+        "protocol": protocol,
         "rules": [blocked_fallback()],
     }
-
-
-def _patch_proxy_credentials(protocol: dict, username: str | None, password: str | None) -> None:
-    if username is not None:
-        protocol["username"] = username
-    if password is not None:
-        protocol["password"] = password
-    if not 1 <= len(protocol["username"].encode()) <= 255 or not 1 <= len(protocol["password"].encode()) <= 255:
-        raise ValueError("Credentials must be 1-255 bytes")
 
 
 def _patch_proxy_port(target: dict, port: int | None) -> None:
@@ -75,14 +70,14 @@ def _patch_proxy_port(target: dict, port: int | None) -> None:
 
 def update_local_proxy_entry(
     entries: list[dict], *, name: str, username: str | None,
-    password: str | None, port: int | None = None,
+    password: str | None, port: int | None = None, users: list[dict] | None = None,
 ) -> list[dict]:
     """Patch one owned Mixed/SOCKS listener without exposing its stored credentials."""
     matches = [
         index for index, entry in enumerate(entries)
         if isinstance(entry, dict) and entry.get("name") == name
         and isinstance(entry.get("protocol"), dict)
-        and entry["protocol"].get("type") in {"mixed", "socks"}
+        and entry["protocol"].get("type") in {"mixed", "socks", "http"}
     ]
     if len(matches) != 1:
         raise ValueError("Local proxy entry not found")
@@ -90,20 +85,21 @@ def update_local_proxy_entry(
     target = changed[matches[0]]
     protocol = target["protocol"]
     _patch_proxy_port(target, port)
-    _patch_proxy_credentials(protocol, username, password)
+    edit_proxy_accounts(protocol, username, password, users)
     return changed
 
 
 def public_local_proxies(entries: list[dict]) -> list[dict]:
-    """Authorized editor projection, never return credential material."""
+    """Expose only cardinality. Both login and password are write-only."""
     result = []
     for entry in entries:
         protocol = entry.get("protocol")
-        if not isinstance(protocol, dict) or protocol.get("type") not in {"mixed", "socks"}:
+        if not isinstance(protocol, dict) or protocol.get("type") not in {"mixed", "socks", "http"}:
             continue
         result.append({
             "name": entry["name"], "kind": protocol["type"], "address": entry["address"],
-            "has_credentials": bool(protocol.get("username") and protocol.get("password")),
+            "has_credentials": bool(proxy_accounts(protocol)),
+            **({"account_count": len(protocol["users"])} if "users" in protocol else {}),
         })
     return result
 

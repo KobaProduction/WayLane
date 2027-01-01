@@ -3416,6 +3416,7 @@
       "preview": "预览",
       "previewHint": "已应用预设。密钥及受保护字段已隐藏。",
       "previewError": "无法生成配置。请检查设置和预设。",
+      "multiProxy": "多个账户需要 BlazeCore 支持代理用户列表，且 Node 能检查内核运行时能力。",
       "localHint": "代理仅监听 127.0.0.1，连接需要用户名和密码。",
       "localProxy": "本地代理",
       "keep": "保留当前值",

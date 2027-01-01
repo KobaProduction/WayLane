@@ -1,4 +1,4 @@
-import type { RealityPresetSlot } from '../../model/blaze/blaze-route-query'
+import type { ProxyPresetPath, RealityPresetSlot } from '../../model/blaze/blaze-route-query'
 import { RenameObjectDialog } from './rename-object-dialog'
 import { EndpointDialog } from './endpoint-dialog'
 import { endpointLabels, streamProtocols, type EndpointSelection } from '../../model/blaze/endpoint-selection'
@@ -52,7 +52,7 @@ type InboundProps = {
   onStageEndpoint: (change: BlazeEntryChange) => Promise<boolean>
   onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
-  onBindPreset: (entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') => void
+  onBindPreset: (entryName: string, fieldPath: ProxyPresetPath | '/protocol/private_key') => void
   onBindTlsPreset: (entryName: string) => void
   onBindWgPeerPreset: (entryName: string, peerIndex: number, field: NativeWireGuardPeerPresetField) => void
 }
@@ -151,9 +151,9 @@ function realityTargetAction(row: NativeInboundRow, state: RowActions): InboundA
 
 function rowPrimaryAction(row: NativeInboundRow, state: RowActions): InboundAction | null {
   const { canStage, tr, onBindPreset, setInspect } = state
-  if (canStage && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
+  if (canStage && row.editable && row.kind === 'wg') {
     return { key: 'bind-preset', label: tr('presetLinkToField'),
-      onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }
+      onSelect: () => onBindPreset(row.name, '/protocol/private_key') }
   }
   return !row.editable ? { key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) } : null
 }
@@ -163,14 +163,14 @@ function inboundRowActions(row: NativeInboundRow, state: RowActions): InboundAct
   return [...primary ? [primary] : [], ...removalActions(row, state)]
 }
 
-const otherInbounds = ['http', 'shadowsocks', 'snell', 'tuic', 'tls-anytls', 'tls-naiveproxy'] as const satisfies readonly EndpointSelection['kind'][]
+const otherInbounds = ['shadowsocks', 'snell', 'tuic', 'tls-anytls', 'tls-naiveproxy'] as const satisfies readonly EndpointSelection['kind'][]
 
 function inboundActions({ setEditing, setEndpoint }: TableProps): ProtocolAction[] {
   return [
     ...streamOptions.map(({ value: kind }) => ({
       value: kind, create: () => setEditing({ kind: 'stream', selection: { kind, item: 'new' } }),
     })),
-    { value: 'mixed', label: 'Mixed / SOCKS5', create: () => setEditing({ kind: 'local', item: 'new' }) },
+    { value: 'mixed', label: 'HTTP / SOCKS5 / Mixed', create: () => setEditing({ kind: 'local', item: 'new' }) },
     { value: 'wireguard', label: 'WireGuard / AmneziaWG', create: () => setEditing({ kind: 'wg', item: 'new' }) },
     { value: 'hysteria2', create: () => setEditing({ kind: 'hysteria', item: 'new' }) },
     ...otherInbounds.map(kind => ({ value: kind, create: () => setEndpoint({ kind }) })),
@@ -209,16 +209,16 @@ function InboundTable(actions: TableProps) {
     </>
 }
 
-type NativeDialogsProps = Pick<InboundProps, 'configId' | 'targetDocument' | 'onBindRealityPreset' | 'onStageEndpoint' | 'onStageInbound' | 'onDirtyChange' | 'onBindWgPeerPreset'> & {
+type NativeDialogsProps = Pick<InboundProps, 'onBindPreset' | 'configId' | 'targetDocument' | 'onBindRealityPreset' | 'onStageEndpoint' | 'onStageInbound' | 'onDirtyChange' | 'onBindWgPeerPreset'> & {
   editing: ActiveDialog; snapshot: NativeInboundSnapshot | null; close: () => void; canStage: boolean; directEdit: boolean;
 }
 
-function NativeInboundDialogs({ configId, targetDocument, onBindRealityPreset, onStageEndpoint,
+function NativeInboundDialogs({ onBindPreset, configId, targetDocument, onBindRealityPreset, onStageEndpoint,
   onStageInbound, onDirtyChange, onBindWgPeerPreset, editing, snapshot, close, canStage, directEdit }: NativeDialogsProps) {
   return <>
     {editing.kind === 'hysteria' && <HysteriaDialog item={editing.item}
       onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
-    {editing.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog
+    {editing.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog onBindPreset={onBindPreset}
       key={`local:${editing.item === 'new' ? 'new' : editing.item.name}`}
       item={editing.item}
       onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
@@ -292,7 +292,7 @@ export function BlazeCoreInboundsSection({
       sourceRevision={sourceRevision} nativeSummary={nativeSummary} onBulkRemove={onBulkRemove} openRow={openRow}
       setEditing={setEditing} setEndpoint={setEndpoint} setInspect={setInspect} setRemoveEntry={setRemoveEntry} setRenaming={setRenaming}
       onBindPreset={onBindPreset} onBindTlsPreset={onBindTlsPreset} />}
-    {canEdit && editing && <NativeInboundDialogs configId={configId} editing={editing} snapshot={snapshot}
+    {canEdit && editing && <NativeInboundDialogs onBindPreset={onBindPreset} configId={configId} editing={editing} snapshot={snapshot}
       canStage={canStage} directEdit={directEdit} close={() => setEditing(null)}
       targetDocument={targetDocument} onStageEndpoint={onStageEndpoint} onBindRealityPreset={onBindRealityPreset}
       onStageInbound={onStageInbound} onDirtyChange={onDirtyChange} onBindWgPeerPreset={onBindWgPeerPreset} />}

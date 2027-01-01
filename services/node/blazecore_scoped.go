@@ -156,15 +156,22 @@ func (m blazeManagement) checkedDocument(ctx context.Context, base string, candi
 }
 
 func (m blazeManagement) confirmScoped(ctx context.Context) error {
-	var raw json.RawMessage
-	if err := m.request(ctx, http.MethodGet, "/v1/runtime/capabilities", nil, &raw); err != nil {
+	return m.requireCapabilities(ctx, map[string]int{"scoped_inbound_access": 1})
+}
+
+func (m blazeManagement) requireCapabilities(ctx context.Context, required map[string]int) error {
+	if len(required) == 0 {
+		return nil
+	}
+	var caps map[string]json.RawMessage
+	if err := m.request(ctx, http.MethodGet, "/v1/runtime/capabilities", nil, &caps); err != nil {
 		return err
 	}
-	var caps struct {
-		Scoped int `json:"scoped_inbound_access"`
-	}
-	if json.Unmarshal(raw, &caps) != nil || caps.Scoped != 1 {
-		return errBlazeUnsupported
+	for name, version := range required {
+		var actual int
+		if name == "" || version < 1 || json.Unmarshal(caps[name], &actual) != nil || actual != version {
+			return errBlazeUnsupported
+		}
 	}
 	return nil
 }

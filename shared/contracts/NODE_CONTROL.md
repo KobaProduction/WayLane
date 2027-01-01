@@ -25,6 +25,14 @@ Agent owns the rootless runtime and Node process lifecycle. Neither a new
 Core feature nor a Panel policy requires an Agent update. A Node update is
 needed only for changes to execution, its local adapters or its own fixes.
 
+Document profile check and reload may carry `required_capabilities` alongside
+`document`. The Panel derives this map from the compiled configuration.
+For static HTTP, SOCKS and Mixed user lists it requires `{"proxy_users": 1}`.
+Node checks exact integer versions on the active generation's authenticated
+`GET /v1/runtime/capabilities` before applying the profile. A missing field
+or failed request rejects the operation. Older executors reject the unknown
+command field. Scratch image validation alone cannot prove runtime support.
+
 ## Transport: one outbound WSS session
 
 The sole control transport is an authenticated **WebSocket with binary

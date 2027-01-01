@@ -77,7 +77,7 @@ def endpoint_kind(entry: dict, outbound: bool) -> str | None:
 
 def endpoint_list(entries: list[dict]) -> list[dict]:
     return [{"name": entry["name"], "address": entry["address"], "kind": kind}
-            for entry in entries if "name" in entry and (kind := endpoint_kind(entry, False))]
+            for entry in entries if "name" in entry and (kind := endpoint_kind(entry, False)) and kind != "http"]
 
 
 def _endpoint(address: str, outbound: bool) -> None:

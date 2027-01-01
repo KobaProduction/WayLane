@@ -207,6 +207,14 @@ def _owned_collection_identity(source: list[dict], pointer: str) -> tuple | None
         return _owned_egress_hop(source, parts)
     if parts[1:3] == ["protocol", "peers"]:
         return _owned_peer(source, parts)
+    if parts[1:3] == ["protocol", "users"]:
+        entry = source[int(parts[0])]
+        protocol = entry["protocol"]
+        if protocol.get("type") in {"mixed", "socks", "http"}:
+            users = protocol.get("users", [])
+            if not parts[3].isdecimal() or int(parts[3]) >= len(users):
+                raise CompositionError("Protected proxy account no longer exists")
+            return (entry["name"], protocol["type"], parts[3], users[int(parts[3])]["username"])
     return None
 
 
@@ -248,7 +256,7 @@ def _assert_same_binding(original: list[dict], updated: list[dict], binding: dic
     elif (old != new or type(old) is not type(new)) and not _reality_access_change(binding, old, new):
         raise CompositionError("Protected preset field was modified")
     if _owned_collection_identity(original, pointer) != _owned_collection_identity(updated, pointer):
-        raise CompositionError("Protected preset hop or peer moved")
+        raise CompositionError("Protected preset target moved")
 
 
 def assert_preserved_binding_targets(

@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.blazecore_profile.adapters import document_profile_payload
 from app.composable_presets import adapters as presets
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.adapters.native_json_view import (
@@ -99,6 +100,44 @@ def test_guarded_json_projects_and_validates_the_safe_xhttp_path(monkeypatch):
     invalid[0]["protocol"]["path"] = "https://outside.example/path"
     with pytest.raises(NativeJsonEditError, match="XHTTP path"):
         apply_protected_json_document(source, invalid, "native-editor", 3)
+
+
+def test_proxy_account_list_editor_roundtrip(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = isolated_engine()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                identifier = UUID((await modern_draft(db, "Proxy accounts"))["id"])
+                body = EditorDocumentInput(expected_revision=1, inbound_changes=[{
+                    "operation": "local_proxy_create", "name": "local-http", "kind": "http",
+                    "port": 30101, "users": [{"username": "alice", "password": "alice-private"},
+                                              {"username": "bob", "password": "bob-private"}],
+                }])
+                preview = await preview_blazecore_editor_document(identifier, body, db, None)
+                assert preview["inbounds"]["proxies"][0]["account_count"] == 2
+                assert not preview["inbounds"]["endpoints"]
+                assert "alice" not in str(preview) and "bob" not in str(preview)
+                await save_blazecore_editor_document(identifier, body, db, None)
+                row = await repository.saved_row(db, str(identifier))
+                payload = await document_profile_payload(db, {
+                    "revision": 2, "host": None, "ports": {},
+                    "encrypted_native_config": row["encrypted_native_config"],
+                })
+                assert payload["required_capabilities"] == {"proxy_users": 1}
+                edit = EditorDocumentInput(expected_revision=2, inbound_changes=[{
+                    "operation": "local_proxy_update", "name": "local-http", "users": [{"source": 1}],
+                }])
+                source = await owner_editor_json(identifier, edit, db=db)
+                protocol = source["document"]["inbounds"]["local-http"]["protocol"]
+                assert protocol == {"type": "http", "username": "bob", "password": "bob-private"}
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
 
 
 def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_path, monkeypatch):

@@ -57,7 +57,11 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 				w.WriteHeader(404)
 				return
 			}
-			_ = reply.Encode(map[string]any{"replace": true, "preview": behavior != "partial", "validate": true, "additional": 1})
+			caps := map[string]any{"replace": true, "preview": behavior != "partial", "validate": true, "additional": 1}
+			if behavior == "supported" {
+				caps["proxy_users"] = 1
+			}
+			_ = reply.Encode(caps)
 		case "POST /v1/runtime/config/preview", "PUT /v1/runtime/config":
 			var body blazeSwapRequest
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Epoch != testSubjectB || body.Generation != generation ||
@@ -153,6 +157,34 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 		t.Fatal("offered swap to an older panel")
 	}
 	profile["allow_swap"] = true
+	set("without-proxy-users")
+	inbounds := map[string]any{}
+	for i, kind := range []string{"socks", "mixed", "http"} {
+		inbounds[kind] = map[string]any{
+			"listen": []string{"127.0.0.1:31001", "127.0.0.1:31002", "127.0.0.1:31003"}[i],
+			"protocol": map[string]any{"type": kind, "users": []any{
+				map[string]any{"username": "alice", "password": "first"},
+				map[string]any{"username": "bob", "password": "second"},
+			}},
+		}
+	}
+	doc := profile["document"].(map[string]any)
+	doc["inbounds"] = inbounds
+	if result := apply("check"); result["error_code"] != "invalid_profile" {
+		t.Fatalf("list accepted without declared requirement: %v", result)
+	}
+	profile["required_capabilities"] = map[string]any{"proxy_users": 1}
+	for _, op := range []string{"check", "reload"} {
+		if result := apply(op); result["error_code"] != "profile_preflight" {
+			t.Fatalf("missing runtime evidence on %s: %v", op, result)
+		}
+	}
+	set("supported")
+	if result := apply("check"); result["mode"] != "swap" {
+		t.Fatalf("advertised capability refused: %v", result)
+	}
+	delete(doc, "inbounds")
+	delete(profile, "required_capabilities")
 	for _, test := range []struct{ behavior, field, want string }{
 		{"legacy", "error_code", "profile_restart_required"}, {"partial", "error_code", "profile_restart_required"},
 		{"restart", "error_code", "profile_restart_required"},
@@ -177,6 +209,8 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 		t.Fatal("preflight changed disk")
 	}
 	set("supported")
+	doc["inbounds"] = inbounds
+	profile["required_capabilities"] = map[string]any{"proxy_users": 1}
 	for range 2 {
 		if result := apply("reload"); result["status"] != "applied" || result["native_generation"] != "2" {
 			t.Fatal("swap or replay failed", result)
@@ -186,6 +220,7 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 	if err != nil || bytes.Equal(accepted, initial) {
 		t.Fatal("confirmed replacement not persisted")
 	}
+	delete(profile, "required_capabilities")
 	profile["revision"] = float64(2)
 	profile["expected_runtime"] = "2"
 	profile["host"], profile["ports"] = nil, map[string]any{}

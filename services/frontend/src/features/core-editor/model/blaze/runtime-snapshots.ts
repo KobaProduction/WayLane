@@ -98,7 +98,7 @@ export type NativeAntiDpiOverview = {
   requires_manual_node_apply: true
 }
 
-export type ProxyEntry = { name: string; kind: 'mixed' | 'socks'; address: string; has_credentials: boolean }
+export type ProxyEntry = { name: string; kind: 'mixed' | 'socks' | 'http'; address: string; has_credentials: boolean; account_count?: number }
 
 export type RealityListener = {
   managed_users?: boolean

@@ -6,6 +6,7 @@ import { useBlazeEditorState, type BlazeCoreEditorAdapterProps } from '../../mod
 import { useBlazeJson } from './blaze-preview'
 import type { CoreEditorWorkspaceProps, DocumentSourceProps, EditorPanels } from '../shell/core-editor-workspace'
 import { BlazeCoreAntiDpiSection } from './blazecore-anti-dpi-section'
+import { inboundPresetPath } from '../../model/blaze/blaze-route-query'
 import { BlazeCorePresetsSection } from './blazecore-presets-section'
 import { BlazeCoreOutboundsSection } from './blazecore-outbounds-section'
 import { BlazeCertificateNames, BlazeRuntimeControls } from './runtime-controls'
@@ -180,8 +181,7 @@ function SharedPresets({ state }: { state: BlazeEditorState }) {
       onPreviewBinding={previewPresetBinding}
       initialTargetName={params.get('presetTarget')}
       initialIntent={readPresetIntent(params)}
-      initialFieldPath={['/protocol/password', '/protocol/private_key'].includes(params.get('presetField') ?? '')
-        ? params.get('presetField') : null}
+      initialFieldPath={inboundPresetPath(params.get('presetField'))}
       onPendingChange={setEditorDirty} />}
     {saved && canEdit && !state.creating && <BlazeCertificateNames
       url={url} revision={saved.revision} preview={visualPreview} />}

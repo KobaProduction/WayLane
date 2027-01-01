@@ -136,12 +136,12 @@ def _apply_reality_change(entries: list[dict], operation: str, fields: dict) -> 
 def _apply_proxy_change(entries: list[dict], operation: str, fields: dict) -> list[dict]:
     if operation == "local_proxy_create":
         return [*entries, local_proxy_entry(
-            fields["name"], fields["kind"], fields["port"], fields["username"], fields["password"],
+            fields["name"], fields["kind"], fields["port"], fields.get("username"), fields.get("password"), fields.get("users"),
         )]
     if operation == "local_proxy_update":
         return update_local_proxy_entry(
             entries, name=fields["name"], username=fields.get("username"),
-            password=fields.get("password"), port=fields.get("port"),
+            password=fields.get("password"), port=fields.get("port"), users=fields.get("users"),
         )
     if operation == "xhttp_create":
         return [*entries, managed_xhttp_entry(fields["name"], fields["bind_host"], fields["port"], fields["path"])]

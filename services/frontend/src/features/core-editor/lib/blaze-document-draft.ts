@@ -31,8 +31,8 @@ export type BlazeInboundChange = NativeInboundChange | InboundEndpoint
 type NativeInboundChange =
   | { operation: 'hysteria2_create' | 'hysteria2_update'; name: string; address: string; udp_enabled: boolean;
       password?: string; certificate?: string; private_key?: string }
-  | { operation: 'local_proxy_create'; name: string; kind: 'mixed' | 'socks'; port: number; username: string; password: string }
-  | { operation: 'local_proxy_update'; name: string; port?: number; username?: string; password?: string }
+  | { operation: 'local_proxy_create'; name: string; kind: 'mixed' | 'socks' | 'http'; port: number; users: import('./proxy-accounts').ProxyEdit[] }
+  | { operation: 'local_proxy_update'; name: string; port?: number; users?: import('./proxy-accounts').ProxyEdit[]; username?: string; password?: string }
   | { operation: 'xhttp_create'; name: string; bind_host: string; port: number; path: string }
   | { operation: 'xhttp_update'; name: string; bind_host: string; port: number; path: string }
   | { operation: 'wireguard_create'; name: string; bind_host: string; port: number; mtu: number; amnezia: {

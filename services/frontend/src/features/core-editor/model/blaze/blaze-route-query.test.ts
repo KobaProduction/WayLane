@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blazePresetQuery, blazeSectionQuery } from './blaze-route-query'
+import { blazePresetQuery, blazeSectionQuery, inboundPresetPath } from './blaze-route-query'
+
+test('proxy account preset opens the selected credential without accepting arbitrary fields', () => {
+  const field = '/protocol/users/1/password'
+  const query = blazePresetQuery(new URLSearchParams(), { kind: 'inbound-secret', target: 'office', field })
+  assert.equal(inboundPresetPath(query.get('presetField')), field)
+  assert.equal(inboundPresetPath('/protocol/users/1'), null)
+  assert.equal(inboundPresetPath('/protocol/users/-1/password'), null)
+})
 
 test('native preset selection preserves the engine but discards a previous intent', () => {
   const existing = new URLSearchParams('engine=blazecore&tab=advanced&template=reality&presetPeer=7&custom=yes')

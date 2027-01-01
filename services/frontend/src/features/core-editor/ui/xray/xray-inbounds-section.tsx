@@ -7,6 +7,8 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { Input } from '@/shared/ui/input'
 import { LoaderButton } from '@/shared/ui/loader-button'
 import { PasswordInput } from '@/shared/ui/password-input'
+import { ProxyAccounts } from '../shared/proxy-accounts'
+import { generateMixedAccountCredentials } from '../../lib/proxy-accounts'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Separator } from '@/shared/ui/separator'
 import { Switch } from '@/shared/ui/switch'
@@ -282,22 +284,6 @@ function userPassAccountsForUi(inbound: Inbound): Array<{ user: string; pass: st
       user: typeof item.user === 'string' ? item.user : '',
       pass: typeof item.pass === 'string' ? item.pass : '',
     }))
-}
-
-function generateMixedAccountUsername(length: number = 10): string {
-  const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-  let out = ''
-  for (let i = 0; i < length; i += 1) {
-    out += charset[getRandomInt(charset.length)]
-  }
-  return out
-}
-
-function generateMixedAccountCredentials(): { user: string; pass: string } {
-  return {
-    user: generateMixedAccountUsername(10),
-    pass: generatePassword(10),
-  }
 }
 
 function stringListFromUnknown(value: unknown): string[] {
@@ -2932,53 +2918,11 @@ function inboundAccountLabels(t: InboundEditorView['t'], mode: InboundAccountMod
   }
 }
 
-type InboundAccountRowProps = InboundAccountsProps & { account: InboundAccount; index: number; removeLabel: string }
-
-function InboundAccountRow(props: InboundAccountRowProps) {
-  const { account, index, removeLabel } = props
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] gap-2 p-2">
-      <Input dir="ltr" className="h-9" value={account.user}
-        onChange={event => editInboundAccount(props, index, { user: event.target.value })} />
-      <PasswordInput dir="ltr" className="h-9" autoComplete="new-password" value={account.pass}
-        onChange={event => editInboundAccount(props, index, { pass: event.target.value })} />
-      <Button type="button" variant="ghost" size="icon" className="text-destructive hover:text-destructive size-9"
-        title={removeLabel} aria-label={removeLabel}
-        onClick={() => changeInboundAccounts(props, current => current.filter((_, position) => position !== index))}
-      >
-        <Trash2 className="size-4" aria-hidden />
-      </Button>
-    </div>
-  )
-}
-
 function InboundAccounts(props: InboundAccountsProps) {
-  const { inbound, mode, model } = props
-  const accounts = userPassAccountsForUi(inbound)
-  const labels = inboundAccountLabels(model.t, mode)
-  return (
-    <div className="space-y-2 sm:col-span-2">
-      <div className="text-muted-foreground grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] items-center gap-2 text-sm">
-        <span>{labels.username}</span>
-        <span>{labels.password}</span>
-        <Button type="button" variant="outline" size="icon" className="size-9 justify-self-end"
-          title={labels.add} aria-label={labels.add}
-          onClick={() => changeInboundAccounts(props, current => [...current, generateMixedAccountCredentials()])}
-        >
-          <Plus className="size-4" aria-hidden />
-        </Button>
-      </div>
-      <div className="rounded-md border">
-        {accounts.length === 0 ? <div className="text-muted-foreground px-3 py-2 text-xs">{labels.empty}</div> : (
-          <div className="divide-y">
-            {accounts.map((account, index) => (
-              <InboundAccountRow key={`${mode}-account-${index}`} {...props} account={account} index={index} removeLabel={labels.remove} />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+  return <ProxyAccounts accounts={userPassAccountsForUi(props.inbound)} labels={inboundAccountLabels(props.model.t, props.mode)}
+    onEdit={(index, patch) => editInboundAccount(props, index, patch)}
+    onAdd={() => changeInboundAccounts(props, current => [...current, generateMixedAccountCredentials()])}
+    onRemove={index => changeInboundAccounts(props, current => current.filter((_, position) => position !== index))} />
 }
 
 function InboundAccountToggle(props: InboundAccountsProps & { enabled: boolean }) {

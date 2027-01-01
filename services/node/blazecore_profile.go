@@ -377,17 +377,18 @@ func (d *blazeCoreDriver) applyLegacyProfile(ctx context.Context, message *contr
 }
 
 type blazeDocumentProfile struct {
-	AllowSwap       bool           `json:"allow_swap,omitempty"`
-	OperationID     string         `json:"operation_id,omitempty"`
-	ExpectedMode    string         `json:"expected_mode,omitempty"`
-	ExpectedEpoch   string         `json:"expected_epoch,omitempty"`
-	ExpectedRuntime string         `json:"expected_runtime,omitempty"`
-	Revision        int            `json:"revision"`
-	Host            *string        `json:"host"`
-	Ports           map[string]int `json:"ports"`
-	Certificate     string         `json:"certificate,omitempty"`
-	PrivateKey      string         `json:"private_key,omitempty"`
-	Document        map[string]any `json:"document"`
+	RequiredCapabilities map[string]int `json:"required_capabilities,omitempty"`
+	AllowSwap            bool           `json:"allow_swap,omitempty"`
+	OperationID          string         `json:"operation_id,omitempty"`
+	ExpectedMode         string         `json:"expected_mode,omitempty"`
+	ExpectedEpoch        string         `json:"expected_epoch,omitempty"`
+	ExpectedRuntime      string         `json:"expected_runtime,omitempty"`
+	Revision             int            `json:"revision"`
+	Host                 *string        `json:"host"`
+	Ports                map[string]int `json:"ports"`
+	Certificate          string         `json:"certificate,omitempty"`
+	PrivateKey           string         `json:"private_key,omitempty"`
+	Document             map[string]any `json:"document"`
 }
 
 func decodeBlazeDocumentProfile(message *controlEnvelope) (blazeDocumentProfile, error) {
@@ -443,7 +444,7 @@ func materializeBlazeDocumentProfile(p blazeDocumentProfile, secret string) ([]b
 		return nil, err
 	}
 	var doc map[string]any
-	if err := validateBlazeDocument(p.Document, p.Ports); err != nil {
+	if err := validateBlazeDocument(p.Document, p.Ports, p.RequiredCapabilities); err != nil {
 		return nil, err
 	}
 	if err = json.Unmarshal(raw, &doc); err != nil {
@@ -502,6 +503,9 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	configDir := filepath.Join(base, "config")
 	if blazePrivateSubdir(base) != nil || blazePrivateSubdir(configDir) != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	if err := m.requireCapabilities(ctx, p.RequiredCapabilities); err != nil {
+		return blazeProfileFailure(p.Revision, "profile_preflight")
 	}
 	candidate, err := materializeBlazeDocumentProfile(p, m.secret)
 	if err == nil {

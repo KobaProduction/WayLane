@@ -69,8 +69,17 @@ def test_saved_and_draft_inbounds_share_safe_projection(tmp_path, monkeypatch):
             snapshot, draft = read.json(), preview.json()["inbounds"]
             assert snapshot | {"dependencies": snapshot.get("dependencies", {})} == draft
             assert snapshot["revision"] == 2 and snapshot["proxies"][0]["name"] == "fixture-local"
-            for response in (read, preview):
+            expanded = await http.post(path + "/editor-document/preview", json={
+                "expected_revision": 2, "inbound_changes": [{
+                    "operation": "local_proxy_update", "name": "fixture-local",
+                    "users": [{"source": 0}, {"username": "second-login", "password": "second-secret"}],
+                }],
+            })
+            assert expanded.status_code == 200
+            assert expanded.json()["inbounds"]["proxies"][0]["account_count"] == 2
+            for response in (read, preview, expanded):
                 assert "fixture-private-user" not in response.text and "fixture-private-secret" not in response.text
+                assert "second-login" not in response.text and "second-secret" not in response.text
 
     asyncio.run(exercise())
 

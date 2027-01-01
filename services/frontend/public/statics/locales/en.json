@@ -3439,6 +3439,7 @@
       "preview": "Preview",
       "previewHint": "Configuration with presets applied. Secrets and protected fields are hidden.",
       "previewError": "Could not assemble the configuration. Check the settings and presets.",
+      "multiProxy": "Multiple accounts require BlazeCore proxy user lists and a Node that checks runtime capabilities.",
       "localHint": "The proxy listens on 127.0.0.1 only. A username and password are required.",
       "localProxy": "Local proxy",
       "keep": "Keep the current value",

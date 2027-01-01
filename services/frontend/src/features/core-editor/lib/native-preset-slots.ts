@@ -60,6 +60,8 @@ export function presetSlotModes(slot?: NativePresetSlot) {
 
 export function presetSlotLabel(slot: NativePresetSlot, tr: (key: string, values?: Record<string, number>) => string) {
   const parts = [tr('presetField_' + slot.field.replace(/\./g, '_'))]
+  const account = /\/protocol\/users\/(\d+)\/(?:username|password)$/.exec(slot.pointer)
+  if (account) parts.push('#' + (Number(account[1]) + 1))
   if (slot.path_name) parts.push(slot.path_name, tr('egressHop', { number: (slot.hop_index ?? 0) + 1 }))
   if (slot.peer_index != null) parts.push(tr('wgPeerNumber', { number: slot.peer_index + 1 }))
   if (slot.target_kind) parts.push(slot.target_kind.toUpperCase() + ' #' + ((slot.target_index ?? 0) + 1))

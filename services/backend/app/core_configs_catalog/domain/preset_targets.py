@@ -139,6 +139,10 @@ def _listener_slots(slots, entry, root, entries):
     base = f"/{root}/protocol"
     _portable_listener_slots(slots, entry, root, protocol)
     _endpoint_slots(slots, protocol, base)
+    if protocol_name in {"mixed", "socks", "http"}:
+        for index, account in enumerate(protocol.get("users", [])):
+            for field in ("username", "password"):
+                _add(slots, account, base=f"{base}/users/{index}", field="proxy." + field, key=field)
     if protocol_name == "tls":
         _tls_certificate_slots(slots, protocol, base, entries)
         _reality_target_slots(slots, protocol, base)

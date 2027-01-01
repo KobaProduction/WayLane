@@ -6,6 +6,8 @@ from collections.abc import Callable
 from ipaddress import ip_address, ip_interface, ip_network
 from typing import Any
 
+from .proxy_accounts import validate_proxy_auth
+
 MAX_NATIVE_BYTES = 90_000
 MAX_PEER_ROUTES = 16
 NativeEntry = dict[str, Any]
@@ -234,6 +236,7 @@ def _validate_listener(entry: NativeEntry, sockets: set[tuple[str, int]], *, mod
     if modern:
         _check_document_listener_ownership(entry, kind, protocol)
     transport = entry.get("transport", "udp" if kind == "wireguard" else "tcp")
+    validate_proxy_auth(protocol, allow_list=modern)
     _check_listener_transport(kind, protocol, transport, entry)
     address = entry.get("address")
     if kind == "wireguard" and address is None and protocol.get("peer_client_chain") is not None:

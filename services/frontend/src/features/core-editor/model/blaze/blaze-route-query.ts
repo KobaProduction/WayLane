@@ -2,9 +2,16 @@ import type { NativeWireGuardPeerPresetField } from '../../lib/native-preset-slo
 
 export type RealityPresetSlot = 'reality.private_key' | 'reality.short_ids' | 'reality.material'
 
+type ProxyField = 'username' | 'password'
+export type ProxyPresetPath = `/protocol/${ProxyField}` | `/protocol/users/${number}/${ProxyField}`
+
+export function inboundPresetPath(value: string | null) {
+  return value && /^\/protocol\/(?:private_key|(?:users\/\d+\/)?(?:username|password))$/.test(value) ? value : null
+}
+
 export type BlazePresetIntent =
   | { kind: 'listener-reality'; target: string; index: number; slot: RealityPresetSlot }
-  | { kind: 'inbound-secret'; target: string; field: '/protocol/password' | '/protocol/private_key' }
+  | { kind: 'inbound-secret'; target: string; field: ProxyPresetPath | '/protocol/private_key' }
   | { kind: 'listener-peer'; target: string; peer: number; slot: NativeWireGuardPeerPresetField }
   | { kind: 'listener-tls'; target: string }
   | { kind: 'egress-hop'; target: string; path: string; hop: number; slot: 'wg.private_key' | 'reality.public_key' }

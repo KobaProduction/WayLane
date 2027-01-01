@@ -108,18 +108,18 @@ func TestBlazeRealityScope(t *testing.T) {
 	listener := map[string]any{"listen": "127.0.0.1:29443", "protocol": tls}
 	data, _ := json.Marshal(map[string]any{"managed_access": "tagged", "inbounds": map[string]any{"edge": listener}})
 	tags, tagged, err := managedScopes(data)
-	if !documentListener(listener, map[string]bool{}) || err != nil || !tagged || len(tags) != 1 || tags[0] != "edge" {
+	if !documentListener(listener, map[string]bool{}, nil) || err != nil || !tagged || len(tags) != 1 || tags[0] != "edge" {
 		t.Fatal("missing REALITY scope", tags, err)
 	}
 	for _, invalid := range []map[string]any{leaf, target, targets} {
 		invalid["unexpected"] = map[string]any{"managed_users": true}
-		if documentListener(listener, map[string]bool{}) {
+		if documentListener(listener, map[string]bool{}, nil) {
 			t.Fatal("accepted nested managed users")
 		}
 		delete(invalid, "unexpected")
 	}
 	leaf["user_id"] = testSubjectA
-	if documentListener(listener, map[string]bool{}) {
+	if documentListener(listener, map[string]bool{}, nil) {
 		t.Fatal("mixed managed and static access")
 	}
 }

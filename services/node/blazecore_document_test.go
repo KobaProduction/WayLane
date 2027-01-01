@@ -11,7 +11,7 @@ func TestBlazeDocumentResourceBoundary(t *testing.T) {
         "groups":{"edge":{"type":"future_strategy"}},"outbounds":{"exit":{"type":"direct","future_option":2}}}`), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateBlazeDocument(doc, nil); err != nil {
+	if err := validateBlazeDocument(doc, nil, nil); err != nil {
 		t.Fatal("operator options must reach native preflight", err)
 	}
 	merged, err := mergeBlazeDocument(map[string]any{}, doc)
@@ -36,7 +36,7 @@ func TestBlazeDocumentResourceBoundary(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &item); err != nil {
 			t.Fatal(err)
 		}
-		if validateBlazeDocument(item, map[string]int{"managed": 8080}) == nil {
+		if validateBlazeDocument(item, map[string]int{"managed": 8080}, nil) == nil {
 			t.Errorf("resource boundary accepted %s", raw)
 		}
 	}
@@ -49,11 +49,11 @@ func TestBlazeDNSRegistryNamesAreNotControlFields(t *testing.T) {
 		"default": map[string]any{"servers": []any{"management"}},
 	}
 	doc := map[string]any{"version": float64(1), "dns": dns}
-	if err := validateBlazeDocument(doc, nil); err != nil {
+	if err := validateBlazeDocument(doc, nil, nil); err != nil {
 		t.Fatal("valid DNS group name rejected", err)
 	}
 	group["management"] = map[string]any{"file_path": "/tmp/key"}
-	if validateBlazeDocument(doc, nil) == nil {
+	if validateBlazeDocument(doc, nil, nil) == nil {
 		t.Fatal("accepted protected field inside DNS group")
 	}
 }
@@ -74,7 +74,10 @@ func TestBlazeDocumentSocketOwnership(t *testing.T) {
 		{"http", "tcp", "127.0.0.1:5000", true},
 	} {
 		item := map[string]any{"listen": test.listen, "transport": test.transport, "protocol": map[string]any{"type": test.kind, "future_option": true}}
-		if documentListener(item, sockets) != test.accepted {
+		if test.kind == "http" {
+			item["protocol"] = map[string]any{"type": "http", "username": "test", "password": "test"}
+		}
+		if documentListener(item, sockets, nil) != test.accepted {
 			t.Errorf("wrong socket decision for %s on %s", test.kind, test.listen)
 		}
 	}

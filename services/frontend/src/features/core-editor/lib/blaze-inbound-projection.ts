@@ -21,7 +21,9 @@ function hysteriaRow(entry: HysteriaListener): NativeInboundRow {
 function proxyRow(entry: ProxyEntry, text: InboundLabels): NativeInboundRow {
   return {
     name: entry.name, protocol: entry.kind.toUpperCase(), address: entry.address,
-    detail: entry.has_credentials ? text('inboundAuth', 'Авторизация настроена') : text('inboundNoAuth', 'Без авторизации'),
+    detail: entry.has_credentials
+      ? [text('inboundAuth', 'Авторизация настроена'), entry.account_count].filter(Boolean).join(' · ')
+      : text('inboundNoAuth', 'Без авторизации'),
     kind: 'local', editable: true,
   }
 }

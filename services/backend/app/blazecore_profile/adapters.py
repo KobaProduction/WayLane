@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_native_gate.adapters.document import decode_native_entries
+from app.blazecore_native_gate.domain.proxy_accounts import proxy_requirements
 from app.blazecore_profile.domain import dns_san_matches
 from app.db.models import node_agent_blazecore_profiles
 from app.db.tls import tls_presets
@@ -63,6 +64,7 @@ async def profile_payload(db: AsyncSession, row: dict) -> dict:
         raise ValueError("Saved profile requires a confirmed document operation")
     body = await _profile_base(db, row)
     body["native_entries"] = decode_native_entries(ciphertext)
+    proxy_requirements(body, modern=False)
     return _bounded_payload(body)
 
 
@@ -75,6 +77,8 @@ async def document_profile_payload(db: AsyncSession, row: dict) -> dict:
         raise ValueError("A tagged BlazeCore document is required")
     body = await _profile_base(db, row)
     body["document"] = read_source(ciphertext)["document"]
+    if required := proxy_requirements(body["document"]):
+        body["required_capabilities"] = required
     return _bounded_payload(body)
 
 

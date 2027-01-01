@@ -11,7 +11,7 @@ const blazeDocumentCapability = "blazecore.document.v1"
 
 // Panel owns editor semantics. Guard Node resources before merging the
 // operator document. The selected binary checks the result before CAS.
-func validateBlazeDocument(doc map[string]any, ports map[string]int) error {
+func validateBlazeDocument(doc map[string]any, ports, required map[string]int) error {
 	if doc == nil {
 		return nil
 	}
@@ -31,7 +31,7 @@ func validateBlazeDocument(doc map[string]any, ports map[string]int) error {
 			return errBlazeNative
 		}
 		for name, value := range items {
-			if name == "" || strings.HasPrefix(name, "waylane-") || !documentResourceAllowed(section, name, value, sockets) {
+			if name == "" || strings.HasPrefix(name, "waylane-") || !documentResourceAllowed(section, name, value, sockets, required) {
 				return errBlazeNative
 			}
 		}
@@ -39,7 +39,7 @@ func validateBlazeDocument(doc map[string]any, ports map[string]int) error {
 	return nil
 }
 
-func documentResourceAllowed(section, name string, value any, sockets map[string]bool) bool {
+func documentResourceAllowed(section, name string, value any, sockets map[string]bool, required map[string]int) bool {
 	item := nativeMap(value)
 	switch section {
 	case "dns":
@@ -51,7 +51,7 @@ func documentResourceAllowed(section, name string, value any, sockets map[string
 			return namedResourcesAllowed(item)
 		}
 	case "inbounds":
-		return documentListener(item, sockets)
+		return documentListener(item, sockets, required)
 	case "certificates":
 		return len(item) == 2 && item["type"] == "pem" && nativeString(item["data"]) != ""
 	case "outbounds":
@@ -118,7 +118,7 @@ func operatorProtocolAllowed(value any, path []string) bool {
 	return true
 }
 
-func documentListener(listener map[string]any, sockets map[string]bool) bool {
+func documentListener(listener map[string]any, sockets map[string]bool, required map[string]int) bool {
 	if !nativeKeys(listener, "listen transport protocol routing dns sniff tcp_settings quic_settings") {
 		return false
 	}
@@ -134,7 +134,7 @@ func documentListener(listener map[string]any, sockets map[string]bool) bool {
 		return false
 	}
 	network := listenerNetwork(kind, nativeString(listener["transport"]))
-	if network == "" || !listenerAccessAllowed(kind, protocol, path != nil) {
+	if network == "" || !listenerAccessAllowed(kind, protocol, path != nil, required) {
 		return false
 	}
 	address, bound := listener["listen"]
@@ -190,11 +190,16 @@ func listenerNetwork(kind, transport string) string {
 
 // Prevent an operator listener from inheriting managed identities or
 // opening an anonymous local proxy. Core validates protocol settings.
-func listenerAccessAllowed(kind string, protocol map[string]any, managed bool) bool {
+func listenerAccessAllowed(kind string, protocol map[string]any, managed bool, required map[string]int) bool {
 	switch kind {
 	case "xhttp":
 		return managed
-	case "mixed", "socks":
+	case "mixed", "socks", "http":
+		if raw, present := protocol["users"]; present {
+			users, ok := raw.([]any)
+			return required["proxy_users"] == 1 && ok && len(users) > 0 &&
+				protocol["username"] == nil && protocol["password"] == nil
+		}
 		return nativeString(protocol["username"]) != "" && nativeString(protocol["password"]) != ""
 	default:
 		return true
